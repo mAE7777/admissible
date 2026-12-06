@@ -6,12 +6,14 @@ If the L3 config keeps the LoRA adapter, it is merged into the base weights so i
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tarfile
 from pathlib import Path
 
 from admissible_local.fetch import ASSETS, sha256
+from admissible_local.integrity import FILE_MANIFEST
 
 MODELS, DIST = Path("models"), Path("dist")
 
@@ -43,12 +45,25 @@ def main() -> None:
         else:
             merged_l3(stage)
     sums = {}
+    files = {}
     for tier, name in ASSETS.items():
-        with tarfile.open(DIST / name, "w:gz") as tar:
+        archive = DIST / name
+        with tarfile.open(archive, "w:gz") as tar:
             tar.add(DIST / "stage" / tier, arcname=tier)
-        sums[name] = sha256(DIST / name)
+        files[tier] = {}
+        with tarfile.open(archive, "r|gz") as tar:
+            for member in tar:
+                if member.isdir():
+                    continue
+                if not member.isfile() or (handle := tar.extractfile(member)) is None:
+                    raise ValueError(f"Expected a regular model file: {member.name}")
+                with handle:
+                    files[tier][member.name] = hashlib.file_digest(handle, "sha256").hexdigest()
+        sums[name] = sha256(archive)
     shutil.rmtree(DIST / "stage")
-    Path("admissible_local/SHA256SUMS.json").write_text(json.dumps(sums, indent=2) + "\n")
+    package = Path("admissible_local")
+    (package / FILE_MANIFEST).write_text(json.dumps(files, indent=2, sort_keys=True) + "\n")
+    (package / "SHA256SUMS.json").write_text(json.dumps(sums, indent=2) + "\n")
     print(sums)
 
 

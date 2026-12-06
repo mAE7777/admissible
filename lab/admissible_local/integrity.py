@@ -10,13 +10,14 @@ from . import model_dir
 from .fetch import ASSETS
 
 RELEASE = "models-v0.1"
+FILE_MANIFEST = "MODEL_FILES_V0_1.json"
 
 
 @cache
 def _manifest() -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     root = Path(__file__).parent
     return (
-        json.loads((root / "MODEL_FILES_V0_1.json").read_text()),
+        json.loads((root / FILE_MANIFEST).read_text()),
         json.loads((root / "SHA256SUMS.json").read_text()),
     )
 
