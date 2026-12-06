@@ -542,7 +542,7 @@ def make_example(rng: random.Random, domain: str, family: str, idx: int) -> dict
             "subject_id": subject["id"], "anonymity_set": anon}
 
 
-def build(seed: int = 7) -> dict[str, list[dict]]:
+def build(seed: int = 7, scale: float = 1.0) -> dict[str, list[dict]]:
     rng = random.Random(seed)
     splits: dict[str, list[dict]] = {"train": [], "val": [], "test_family": [], "test_domain": []}
     idx = 0
@@ -551,7 +551,7 @@ def build(seed: int = 7) -> dict[str, list[dict]]:
             ("test_domain", HELDOUT_DOMAINS, TRAIN_FAMILIES + (HELDOUT_FAMILY,), 50)]
     for split, domains, families, per_domain in plan:
         for domain in domains:
-            for k in range(per_domain):
+            for k in range(max(1, round(per_domain * scale))):
                 splits[split].append(make_example(rng, domain, families[k % len(families)], idx))
                 idx += 1
     return splits

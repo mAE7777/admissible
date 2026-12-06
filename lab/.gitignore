@@ -1,0 +1,5 @@
+# Generated corpus and weights are rebuilt by scripts or fetched from the release.
+/data/synthetic/
+/models/
+/runs/
+__pycache__/
