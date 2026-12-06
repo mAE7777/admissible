@@ -69,7 +69,7 @@ def locate(text: str, phrase: str) -> tuple[int, int] | None:
 
 def sentences(text: str) -> list[tuple[int, int]]:
     out, start = [], 0
-    for m in re.finditer(r"(?<=[.!?])\s+|\n+", text):
+    for m in re.finditer(r"(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<!\bMrs\.)(?<!\bSt\.)(?<=[.!?])\s+|\n+", text):
         if m.start() > start:
             out.append((start, m.start()))
         start = m.end()
@@ -182,9 +182,16 @@ def entropy_size(probs: list[float]) -> float:
     return float(math.exp(-(p * np.log(p)).sum()))
 
 
+def avg_ranks(a) -> np.ndarray:
+    a = np.asarray(a, dtype=float)
+    r = np.empty(len(a))
+    r[np.argsort(a, kind="stable")] = np.arange(len(a))
+    _, inv = np.unique(a, return_inverse=True)
+    return (np.bincount(inv, r) / np.bincount(inv))[inv]
+
+
 def spearman(x, y) -> float:
-    rx, ry = np.argsort(np.argsort(x)), np.argsort(np.argsort(y))
-    return float(np.corrcoef(rx, ry)[0, 1])
+    return float(np.corrcoef(avg_ranks(x), avg_ranks(y))[0, 1])
 
 
 def l3_row(rows: list[dict]) -> dict:
