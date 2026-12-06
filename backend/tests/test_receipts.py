@@ -15,6 +15,7 @@ from admissible.controller import parse_sse_payload
 from admissible.main import app, controller
 from admissible.models import ReleaseReceipt
 from admissible.receipts import receipt_json, verify_receipt
+from admissible.tiers import ClueTier, LocalAssessment
 
 
 def _terminal(*, remote_consent: bool = False) -> dict[str, object]:
@@ -76,8 +77,9 @@ def test_signing_failure_holds_without_issuing_a_receipt(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize("unsupported", [False, True])
+@pytest.mark.parametrize("local_hold", [False, True])
 def test_signing_preflight_holds_before_remote_attack(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unsupported: bool,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unsupported: bool, local_hold: bool,
 ) -> None:
     called = False
 
@@ -95,9 +97,12 @@ def test_signing_preflight_holds_before_remote_attack(
         monkeypatch.setattr("admissible.controller.prepare_signing_key", unsupported_platform)
     else:
         monkeypatch.setenv("ADMISSIBLE_SIGNING_KEY", str(tmp_path))
+    if local_hold:
+        monkeypatch.setattr(ClueTier, "assess", lambda *_: LocalAssessment(("about the delay",)))
     monkeypatch.setattr(controller, "_attack", attack)
     event = _terminal(remote_consent=True)
-    assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)
+    expected = "local_risk" if local_hold else "receipt_unavailable"
+    assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", expected, None)
     assert not called
 
 

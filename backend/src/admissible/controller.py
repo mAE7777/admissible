@@ -144,15 +144,6 @@ class Controller:
         run_started(run_id, remote_consent=session.remote_consent)
         terminal = False
         try:
-            if self.tiers is not None:
-                try:
-                    await self._prepare_signing()
-                except SessionStateError as exc:
-                    terminal = True
-                    event = self._blocked(session, run_id, exc.reason, str(exc))
-                    run_finished(run_id, event)
-                    yield event
-                    return
             async with aclosing(self._run_policy(session, run_id)) as events:
                 async for event in events:
                     if event.phase in ("run_passed", "run_blocked"):
@@ -261,6 +252,11 @@ class Controller:
         gate = self._local_decision(session, run_id, initial, outcomes, clues)
         if gate is not None:
             yield gate
+            return
+        try:
+            await self._prepare_signing()
+        except SessionStateError as exc:
+            yield self._blocked(session, run_id, exc.reason, str(exc))
             return
         if not session.remote_consent:
             yield _event(
