@@ -1,7 +1,7 @@
 """L3: train the LoRA option scorer and write per-example rankings for every method.
 
-    python train/l3_run.py train --n 600
-    python train/l3_run.py rank --method lora --split test_family
+python train/l3_run.py train --n 600
+python train/l3_run.py rank --method lora --split test_family
 """
 
 from __future__ import annotations
@@ -18,7 +18,13 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from admissible_local.l3 import (  # noqa: E402
-    LinkageAttacker, build_prompt, candidate_id, letter_ids, overlap_scores, retrieval_scores)
+    LinkageAttacker,
+    build_prompt,
+    candidate_id,
+    letter_ids,
+    overlap_scores,
+    retrieval_scores,
+)
 
 MODELS = Path("models")
 TOP_K = 8
@@ -28,15 +34,33 @@ def load(split: str) -> list[dict]:
     if split.startswith("real"):
         real = json.loads(Path("data/real.json").read_text())["R3"]
         key = "closed_world" if split == "real_closed" else "population"
-        return [{"id": r["id"], "text": r["text"], "subject_id": r["subject_id"], "anonymity_set": [r["subject_id"]],
-                 "roster": r[key], "gpt56_rank": r["gpt56_rank"]} for r in real]
+        return [
+            {
+                "id": r["id"],
+                "text": r["text"],
+                "subject_id": r["subject_id"],
+                "anonymity_set": [r["subject_id"]],
+                "roster": r[key],
+                "gpt56_rank": r["gpt56_rank"],
+            }
+            for r in real
+        ]
     return [json.loads(line) for line in Path(f"data/synthetic/{split}.jsonl").open()]
 
 
 def write_config(adapter: bool, epsilon: float) -> None:
-    (MODELS / "l3" / "config.json").write_text(json.dumps(
-        {"base_model": "Qwen/Qwen2.5-0.5B-Instruct", "embedder": "BAAI/bge-small-en-v1.5", "top_k": TOP_K,
-         "epsilon": epsilon, "adapter": adapter}, indent=2))
+    (MODELS / "l3" / "config.json").write_text(
+        json.dumps(
+            {
+                "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+                "embedder": "BAAI/bge-small-en-v1.5",
+                "top_k": TOP_K,
+                "epsilon": epsilon,
+                "adapter": adapter,
+            },
+            indent=2,
+        )
+    )
 
 
 def estimate_epsilon(attacker: LinkageAttacker, rows: list[dict]) -> float:
@@ -59,8 +83,16 @@ def train(args) -> None:
     rows = load("train")
     rng.shuffle(rows)
     rows = rows[: args.n]
-    model = get_peft_model(att.model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
-                                                 target_modules=["q_proj", "k_proj", "v_proj", "o_proj"]))
+    model = get_peft_model(
+        att.model,
+        LoraConfig(
+            r=16,
+            lora_alpha=32,
+            lora_dropout=0.05,
+            task_type="CAUSAL_LM",
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+        ),
+    )
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
     model.train()
     t0, losses = time.time(), []
@@ -84,9 +116,19 @@ def train(args) -> None:
             print(f"step {step} loss(avg20) {np.mean(losses[-20:]):.3f} {time.time() - t0:.0f}s", flush=True)
     model.save_pretrained(MODELS / "l3" / "adapter")
     Path("runs").mkdir(exist_ok=True)
-    Path("runs/l3_train_log.json").write_text(json.dumps(
-        {"n": len(rows), "lr": args.lr, "accum": args.accum, "r": 16, "alpha": 32, "losses": losses,
-         "elapsed_s": round(time.time() - t0)}))
+    Path("runs/l3_train_log.json").write_text(
+        json.dumps(
+            {
+                "n": len(rows),
+                "lr": args.lr,
+                "accum": args.accum,
+                "r": 16,
+                "alpha": 32,
+                "losses": losses,
+                "elapsed_s": round(time.time() - t0),
+            }
+        )
+    )
 
 
 def rank(args) -> None:
@@ -115,9 +157,20 @@ def rank(args) -> None:
                 ranked = [(ids[i], float(p[i])) for i in np.argsort(-s, kind="stable")]
             else:
                 ranked = att(r["text"], r["roster"]).ranked
-            f.write(json.dumps({"id": r["id"], "subject_id": r["subject_id"], "anonymity_set": r["anonymity_set"],
-                                "n": len(ids), "ranked": ranked, "latency_s": time.perf_counter() - t,
-                                **({"gpt56_rank": r["gpt56_rank"]} if "gpt56_rank" in r else {})}) + "\n")
+            f.write(
+                json.dumps(
+                    {
+                        "id": r["id"],
+                        "subject_id": r["subject_id"],
+                        "anonymity_set": r["anonymity_set"],
+                        "n": len(ids),
+                        "ranked": ranked,
+                        "latency_s": time.perf_counter() - t,
+                        **({"gpt56_rank": r["gpt56_rank"]} if "gpt56_rank" in r else {}),
+                    }
+                )
+                + "\n"
+            )
             f.flush()
     print("wrote", out)
 

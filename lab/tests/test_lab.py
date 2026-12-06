@@ -33,7 +33,7 @@ def test_decode_merges_bio_into_code_point_spans():
     offsets = [(0, 3), (4, 5), (6, 12), (12, 13), (14, 17), (18, 21), (22, 26), (27, 32), (32, 33)]
     tags = ["O", "O", "B-PLACE", "O", "O", "B-AWARD", "I-AWARD", "I-AWARD", "O"]
     spans = decode(text, offsets, onehot(tags), LABELS)
-    assert [(text[s.start:s.end], s.kind) for s in spans] == [("Zürich", "PLACE"), ("the Hale Prize", "AWARD")]
+    assert [(text[s.start : s.end], s.kind) for s in spans] == [("Zürich", "PLACE"), ("the Hale Prize", "AWARD")]
     assert all(isinstance(s, ClueSpan) and 0.9 < s.score <= 1 for s in spans)
 
 
@@ -66,8 +66,10 @@ def test_splits_hold_out_family_and_domain():
 
 
 def test_overlap_baseline_prefers_matching_record():
-    roster = [{"id": "a", "city": "Tromsø", "occupation": "harbour pilot"},
-              {"id": "b", "city": "Bergen", "occupation": "nurse"}]
+    roster = [
+        {"id": "a", "city": "Tromsø", "occupation": "harbour pilot"},
+        {"id": "b", "city": "Bergen", "occupation": "nurse"},
+    ]
     s = overlap_scores("A harbour pilot from Tromsø applied.", roster)
     assert s[0] > s[1]
 
@@ -119,8 +121,10 @@ def test_detect_clues_end_to_end():
 
 @needs_models
 def test_rank_roster_end_to_end():
-    roster = [{"id": "x1", "city": "Tromsø", "occupation": "firefighter", "distinction": "first deaf firefighter"},
-              {"id": "x2", "city": "Lima", "occupation": "teacher"},
-              {"id": "x3", "city": "Tromsø", "occupation": "baker"}]
+    roster = [
+        {"id": "x1", "city": "Tromsø", "occupation": "firefighter", "distinction": "first deaf firefighter"},
+        {"id": "x2", "city": "Lima", "occupation": "teacher"},
+        {"id": "x3", "city": "Tromsø", "occupation": "baker"},
+    ]
     res = al.rank_roster("The first deaf firefighter in Tromsø was promoted.", roster)
     assert res.ranked[0][0] == "x1" and abs(sum(p for _, p in res.ranked) - 1) < 1e-6

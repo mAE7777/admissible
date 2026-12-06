@@ -9,7 +9,9 @@ from collections.abc import Callable, Sequence
 Span = tuple[int, int, str]
 
 
-def match(gold: Sequence[Span], pred: Sequence[Span], mode: str) -> tuple[list[tuple[Span, bool]], list[tuple[Span, bool]]]:
+def match(
+    gold: Sequence[Span], pred: Sequence[Span], mode: str
+) -> tuple[list[tuple[Span, bool]], list[tuple[Span, bool]]]:
     """Greedy one-to-one matching. mode: exact | relaxed (same kind, overlap) | any (overlap, any kind)."""
     used: set[int] = set()
     pred_hit = []
@@ -40,12 +42,12 @@ def span_counts(gold_docs, pred_docs, mode):
     counts: dict[str, list[int]] = {}
     for gold, pred in zip(gold_docs, pred_docs, strict=True):
         g_hits, p_hits = match(gold, pred, mode)
-        for (s, hit) in g_hits:
+        for s, hit in g_hits:
             for key in ("micro", s[2]):
                 c = counts.setdefault(key, [0, 0, 0, 0])
                 c[2] += hit
                 c[3] += 1
-        for (s, hit) in p_hits:
+        for s, hit in p_hits:
             for key in ("micro", s[2]):
                 c = counts.setdefault(key, [0, 0, 0, 0])
                 c[0] += hit

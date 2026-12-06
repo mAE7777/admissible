@@ -18,8 +18,10 @@ __all__ = ["ClueSpan", "LinkageResult", "detect_clues", "rank_roster"]
 def model_dir() -> Path:
     raw = os.environ.get("ADMISSIBLE_MODEL_DIR")
     if not raw:
-        raise RuntimeError("set ADMISSIBLE_MODEL_DIR to a directory holding l2/ and l3/ "
-                           "(download with: python -m admissible_local.fetch DIR)")
+        raise RuntimeError(
+            "set ADMISSIBLE_MODEL_DIR to a directory holding l2/ and l3/ "
+            "(download with: python -m admissible_local.fetch DIR)"
+        )
     return Path(raw).expanduser()
 
 

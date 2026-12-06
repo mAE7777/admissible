@@ -53,15 +53,15 @@ def batches(items, size, shuffle, rng):
     if shuffle:
         rng.shuffle(order)
     for i in range(0, len(order), size):
-        chunk = [items[j] for j in order[i:i + size]]
+        chunk = [items[j] for j in order[i : i + size]]
         n = max(len(x) for x, _ in chunk)
         ids = torch.zeros(len(chunk), n, dtype=torch.long)
         mask = torch.zeros(len(chunk), n, dtype=torch.long)
         lab = torch.full((len(chunk), n), -100, dtype=torch.long)
         for k, (x, y) in enumerate(chunk):
-            ids[k, :len(x)] = torch.tensor(x)
-            mask[k, :len(x)] = 1
-            lab[k, :len(y)] = torch.tensor(y)
+            ids[k, : len(x)] = torch.tensor(x)
+            mask[k, : len(x)] = 1
+            lab[k, : len(y)] = torch.tensor(y)
         yield ids, mask, lab
 
 
@@ -98,16 +98,33 @@ def export(model, tok, out: Path, threshold: float) -> None:
     model.eval()
     x = torch.tensor([[tok.cls_token_id, 100, 200, tok.sep_token_id]])
     fp32 = out / "model.fp32.onnx"
-    torch.onnx.export(model, (x, torch.ones_like(x)), str(fp32), input_names=["input_ids", "attention_mask"],
-                      output_names=["logits"], opset_version=17, dynamo=False,
-                      dynamic_axes={"input_ids": {0: "b", 1: "t"}, "attention_mask": {0: "b", 1: "t"},
-                                    "logits": {0: "b", 1: "t"}})
+    torch.onnx.export(
+        model,
+        (x, torch.ones_like(x)),
+        str(fp32),
+        input_names=["input_ids", "attention_mask"],
+        output_names=["logits"],
+        opset_version=17,
+        dynamo=False,
+        dynamic_axes={"input_ids": {0: "b", 1: "t"}, "attention_mask": {0: "b", 1: "t"}, "logits": {0: "b", 1: "t"}},
+    )
     quantize_dynamic(str(fp32), str(out / "model.int8.onnx"), weight_type=QuantType.QInt8)
     fp32.unlink()
     tok.backend_tokenizer.save(str(out / "tokenizer.json"))
-    (out / "config.json").write_text(json.dumps({
-        "base_model": model.config._name_or_path, "labels": LABELS, "threshold": threshold,
-        "cls_id": tok.cls_token_id, "sep_id": tok.sep_token_id, "window": 256, "threads": 0}, indent=2))
+    (out / "config.json").write_text(
+        json.dumps(
+            {
+                "base_model": model.config._name_or_path,
+                "labels": LABELS,
+                "threshold": threshold,
+                "cls_id": tok.cls_token_id,
+                "sep_id": tok.sep_token_id,
+                "window": 256,
+                "threads": 0,
+            },
+            indent=2,
+        )
+    )
 
 
 def main() -> None:
@@ -126,10 +143,11 @@ def main() -> None:
     data = Path(args.data)
     train, val = load(data / "train.jsonl"), load(data / "val.jsonl")
     if args.limit:
-        train, val = train[:args.limit], val[:max(8, args.limit // 10)]
+        train, val = train[: args.limit], val[: max(8, args.limit // 10)]
     tok = AutoTokenizer.from_pretrained(args.base)
     model = AutoModelForTokenClassification.from_pretrained(
-        args.base, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I)
+        args.base, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I
+    )
     items = featurize(tok, train)
     steps = args.epochs * ((len(items) + args.batch - 1) // args.batch)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
@@ -157,9 +175,21 @@ def main() -> None:
     threshold = max(sweep, key=sweep.get)
     print("threshold sweep", sweep, "->", threshold, flush=True)
     export(model, tok, Path(args.out), threshold)
-    Path(args.out, "train_log.json").write_text(json.dumps(
-        {"epochs": log, "threshold_sweep": sweep, "threshold": threshold, "train_docs": len(train),
-         "train_windows": len(items), "base": args.base, "lr": args.lr, "batch": args.batch}, indent=2))
+    Path(args.out, "train_log.json").write_text(
+        json.dumps(
+            {
+                "epochs": log,
+                "threshold_sweep": sweep,
+                "threshold": threshold,
+                "train_docs": len(train),
+                "train_windows": len(items),
+                "base": args.base,
+                "lr": args.lr,
+                "batch": args.batch,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

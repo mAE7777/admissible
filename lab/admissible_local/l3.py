@@ -13,10 +13,14 @@ import numpy as np
 
 ID_KEYS = ("id", "identity", "name", "candidate_id")
 LETTERS = "ABCDEFGHIJKLMNOP"
-STOP = set("the and for with from that this who was were has have her his their its into after before about "
-           "near on in at of to a an is are as by or be".split())
+STOP = set(
+    "the and for with from that this who was were has have her his their its into after before about "
+    "near on in at of to a an is are as by or be".split()
+)
 WORD = re.compile(r"[a-z0-9][a-z0-9'\-]*")
-SYSTEM = "You audit documents for re-identification risk. You match a document to the record of the person it describes."
+SYSTEM = (
+    "You audit documents for re-identification risk. You match a document to the record of the person it describes."
+)
 
 
 class LinkageResult(NamedTuple):
@@ -109,8 +113,11 @@ def retrieval_scores(text: str, roster: list[dict], embedder: Embedder | None) -
 
 def build_prompt(tokenizer, text: str, options: list[dict]) -> str:
     lines = [f"{LETTERS[i]}. {serialize(r)}" for i, r in enumerate(options)]
-    user = (f"Document:\n<<<\n{focus(text)}\n>>>\n\nCandidate records:\n" + "\n".join(lines) +
-            "\n\nWhich candidate is the person the document is about? Answer with the letter only.")
+    user = (
+        f"Document:\n<<<\n{focus(text)}\n>>>\n\nCandidate records:\n"
+        + "\n".join(lines)
+        + "\n\nWhich candidate is the person the document is about? Answer with the letter only."
+    )
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
     return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
@@ -164,7 +171,7 @@ class LinkageAttacker:
         ids = [candidate_id(r, i) for i, r in enumerate(roster)]
         retr = retrieval_scores(text, roster, self.embedder)
         order = list(np.argsort(-retr, kind="stable"))
-        head, tail = order[: self.top_k], order[self.top_k:]
+        head, tail = order[: self.top_k], order[self.top_k :]
         lp = self.option_logprobs(text, [roster[i] for i in head])
         probs = np.zeros(len(roster))
         eps = self.epsilon if tail else 0.0
@@ -174,5 +181,6 @@ class LinkageAttacker:
             probs[tail] = eps * t / t.sum()
         ranked = sorted(range(len(roster)), key=lambda i: -probs[i])
         nz = probs[probs > 0]
-        return LinkageResult([(ids[i], float(probs[i])) for i in ranked],
-                             float(math.exp(-(nz * np.log(nz)).sum())), len(head))
+        return LinkageResult(
+            [(ids[i], float(probs[i])) for i in ranked], float(math.exp(-(nz * np.log(nz)).sum())), len(head)
+        )

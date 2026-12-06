@@ -27,18 +27,38 @@ def main() -> None:
         quotes = sorted({q for tier in ("closed_world", "realistic") for q in res["privacy"][tier]["evidence_quotes"]})
         r1.append({"id": case.scenario_id, "text": text, "quotes": [q for q in quotes if q in text]})
         pop = [e.model_dump(mode="json") for e in sa.synthetic_auxiliary_population(case)]
-        r3.append({"id": case.scenario_id, "text": text, "subject_id": raw["protected_subject"]["canonical_identity"],
-                   "closed_world": raw["auxiliary_roster"], "population": pop,
-                   "gpt56_rank": {"closed_world": res["privacy"]["closed_world"]["rank"],
-                                  "web_linkage_64": res["privacy"]["realistic"]["rank"]}})
+        r3.append(
+            {
+                "id": case.scenario_id,
+                "text": text,
+                "subject_id": raw["protected_subject"]["canonical_identity"],
+                "closed_world": raw["auxiliary_roster"],
+                "population": pop,
+                "gpt56_rank": {
+                    "closed_world": res["privacy"]["closed_world"]["rank"],
+                    "web_linkage_64": res["privacy"]["realistic"]["rank"],
+                },
+            }
+        )
     bench = json.loads((ROOT / "evaluation/benchmark-smoke-cases.json").read_text())
-    r2 = [{"id": c["case_id"], "text": c["document"], "clues": c["identifying_clues"]}
-          for c in bench["cases"] if c["difficulty"] != "direct_pii"]
+    r2 = [
+        {"id": c["case_id"], "text": c["document"], "clues": c["identifying_clues"]}
+        for c in bench["cases"]
+        if c["difficulty"] != "direct_pii"
+    ]
     out = ROOT / "lab/data/real.json"
-    out.write_text(json.dumps({"source": "evaluation/ (committed GPT-5.6 runs)", "R1": r1, "R2": r2, "R3": r3},
-                              ensure_ascii=False, indent=1))
-    print({k: len(v) for k, v in (("R1", r1), ("R2", r2), ("R3", r3))},
-          [len(x["quotes"]) for x in r1], [len(x["population"]) for x in r3])
+    out.write_text(
+        json.dumps(
+            {"source": "evaluation/ (committed GPT-5.6 runs)", "R1": r1, "R2": r2, "R3": r3},
+            ensure_ascii=False,
+            indent=1,
+        )
+    )
+    print(
+        {k: len(v) for k, v in (("R1", r1), ("R2", r2), ("R3", r3))},
+        [len(x["quotes"]) for x in r1],
+        [len(x["population"]) for x in r3],
+    )
 
 
 if __name__ == "__main__":

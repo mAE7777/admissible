@@ -37,8 +37,9 @@ def windows(n_tokens: int, size: int = WINDOW - 2, stride: int = STRIDE) -> list
         s += stride
 
 
-def decode(text: str, offsets: list[tuple[int, int]], probs: np.ndarray, labels: list[str],
-           threshold: float = 0.5) -> list[ClueSpan]:
+def decode(
+    text: str, offsets: list[tuple[int, int]], probs: np.ndarray, labels: list[str], threshold: float = 0.5
+) -> list[ClueSpan]:
     """Merge token-level BIO probabilities into spans; score is the mean kind probability."""
     kinds = sorted({lab[2:] for lab in labels if lab != "O"})
     kind_prob = {k: probs[:, [i for i, lab in enumerate(labels) if lab[2:] == k]].sum(1) for k in kinds}
@@ -50,7 +51,7 @@ def decode(text: str, offsets: list[tuple[int, int]], probs: np.ndarray, labels:
             continue
         lab = labels[best[t]]
         kind = lab[2:] if lab != "O" and kind_prob[lab[2:]][t] >= threshold else None
-        cont = cur is not None and kind == cur[2] and lab.startswith("I-") and text[cur[1]:a].strip() == ""
+        cont = cur is not None and kind == cur[2] and lab.startswith("I-") and text[cur[1] : a].strip() == ""
         if kind and cont:
             cur[1] = b
             cur[3].append(kind_prob[kind][t])
@@ -88,8 +89,9 @@ class ClueDetector:
         meta = json.loads((model_dir / "l2" / "config.json").read_text())
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = meta.get("threads", 0)
-        session = ort.InferenceSession(str(model_dir / "l2" / "model.int8.onnx"), opts,
-                                       providers=["CPUExecutionProvider"])
+        session = ort.InferenceSession(
+            str(model_dir / "l2" / "model.int8.onnx"), opts, providers=["CPUExecutionProvider"]
+        )
         tok = Tokenizer.from_file(str(model_dir / "l2" / "tokenizer.json"))
         tok.no_truncation()
         tok.no_padding()
