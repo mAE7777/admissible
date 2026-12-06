@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from shutil import which
 from urllib.parse import urlparse
 
 from playwright.sync_api import Page, sync_playwright
 
-
-BASE_URL = "http://127.0.0.1:5173"
-SCREENSHOTS = Path(__file__).with_name("screenshots")
+BASE_URL = os.getenv("ADMISSIBLE_UI_URL", "http://127.0.0.1:5173")
+SCREENSHOTS = Path(os.getenv("ADMISSIBLE_SCREENSHOTS") or Path(__file__).with_name("screenshots"))
+LANDING = "The gate between your sensitive documents and the AI you want to use."
 VIEWPORTS = {
     "mobile": {"width": 375, "height": 667},
     "tablet": {"width": 768, "height": 1024},
@@ -31,7 +33,8 @@ def page_metrics(page: Page) -> dict[str, object]:
               const rect = element.getBoundingClientRect();
               const labels = element.labels ? [...element.labels].map((label) => label.innerText.trim()) : [];
               const name = element.getAttribute('aria-label') || labels.join(' ') ||
-                element.textContent?.trim() || element.getAttribute('placeholder') || element.getAttribute('title') || '';
+                element.textContent?.trim() || element.getAttribute('placeholder') ||
+                element.getAttribute('title') || '';
               return {
                 tag: element.tagName.toLowerCase(),
                 name: name.slice(0, 100),
@@ -165,7 +168,7 @@ def main() -> int:
     failed_responses: list[dict[str, object]] = []
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chrome", headless=True)
+        browser = playwright.chromium.launch(executable_path=which("google-chrome"), headless=True)
         for name, viewport in VIEWPORTS.items():
             context = browser.new_context(viewport=viewport, reduced_motion="reduce")
             page = context.new_page()
@@ -186,16 +189,16 @@ def main() -> int:
                 else None,
             )
             page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
-            page.get_by_role("heading", name="See what this document gives away.").wait_for()
+            page.get_by_role("heading", name=LANDING).wait_for()
             landing_metrics = page_metrics(page)
             landing_contrast = contrast_findings(page)
             landing_ax = ax_summary(page)
             focus = focus_trace(page) if name == "mobile" else []
             page.screenshot(path=SCREENSHOTS / f"landing-{name}.png", full_page=True)
 
-            page.get_by_role("button", name="Watch Cloak fix a document").click()
+            page.get_by_role("button", name="Watch the gate clear a document").click()
             page.get_by_role(
-                "heading", name="This attacker could no longer identify the subject from this text."
+                "heading", name="Cleared. This attacker could not identify the subject from this text."
             ).wait_for()
             passed_metrics = page_metrics(page)
             passed_contrast = contrast_findings(page)
@@ -203,10 +206,10 @@ def main() -> int:
             page.screenshot(path=SCREENSHOTS / f"verdict-passed-{name}.png", full_page=True)
 
             page.get_by_role("button", name="Start over").click()
-            page.get_by_role("heading", name="See what this document gives away.").wait_for()
-            page.get_by_role("button", name="Watch Cloak refuse a document").click()
+            page.get_by_role("heading", name=LANDING).wait_for()
+            page.get_by_role("button", name="Watch the gate hold a document").click()
             page.get_by_role(
-                "heading", name="Cloak cannot hide the subject without breaking the task."
+                "heading", name="Held. The fact that identifies them is the fact your task needs."
             ).wait_for()
             refusal_metrics = page_metrics(page)
             refusal_contrast = contrast_findings(page)
@@ -254,9 +257,9 @@ def main() -> int:
             if "won the a regional" in passed_text:
                 failures.append(f"{name}: recorded grammar corruption returned")
             refusal_expectations = [
-                "The facts Cloak refused to remove",
+                "The facts Admissible refused to remove",
                 "someone holding matching external records or web data could still re-identify the subject",
-                "Cloak will not fake privacy or destroy the facts your task depends on",
+                "The gate does not trade away the facts your task depends on",
                 "the only pediatric perfusionist at Redvale Community Hospital",
             ]
             for expectation in refusal_expectations:
@@ -280,7 +283,7 @@ def main() -> int:
         page.screenshot(path=SCREENSHOTS / "review-task-desktop.png", full_page=True)
         review_subject = page.get_by_label("Protected subject").input_value()
         seal_button.click()
-        page.get_by_role("button", name="Test who GPT-5.6 can identify").wait_for()
+        page.get_by_role("button", name="Test on this device").wait_for()
         candidate = page.locator(".paper-copy").inner_text()
         page.screenshot(path=SCREENSHOTS / "ready-desktop.png", full_page=True)
         report["journeys"]["prepareAndSeal"] = {  # type: ignore[index]
@@ -288,12 +291,17 @@ def main() -> int:
             "taskRequired": task_required,
             "taskEnabledSeal": task_enabled_seal,
             "candidateUsesNaturalSurrogate": "[[CX_" not in candidate,
-            "candidateContainsRawSubject": "Mara Voss" in candidate,
-            "candidateContainsRawEmail": "mara.voss@example.com" in candidate,
+            "candidateContainsRawSubject": review_subject in candidate,
+            "candidateContainsRawEmail": "records@kings.example.ac.uk" in candidate,
         }
         if not task_required or not task_enabled_seal:
             failures.append("prepare-and-seal: local downstream task was not required")
-        if "[[CX_" in candidate or "Mara Voss" in candidate or "mara.voss@example.com" in candidate:
+        if (
+            "[[CX_" in candidate
+            or not review_subject
+            or review_subject in candidate
+            or "records@kings.example.ac.uk" in candidate
+        ):
             failures.append("prepare-and-seal: candidate privacy boundary failed")
 
         page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)

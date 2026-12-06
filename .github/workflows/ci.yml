@@ -8,6 +8,22 @@ permissions:
   contents: read
 
 jobs:
+  zero-egress-replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --no-dev
+      - name: Replay benchmark and scenario archives
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- .venv/bin/python backend/scripts/cache_replay.py \
+            --out-dir "$RUNNER_TEMP/replay" | tee "$RUNNER_TEMP/replay.json"
+          jq -e '.new_remote_calls == 0 and .benchmark_cases > 0 and .scenarios > 0' "$RUNNER_TEMP/replay.json"
+      - name: Exercise offline ladder with L2/L3 fakes
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" -- .venv/bin/python backend/scripts/offline_ladder.py \
+            --fake-l2-l3 --report "$RUNNER_TEMP/replay/local.json"
+
   test:
     runs-on: ubuntu-latest
     steps:

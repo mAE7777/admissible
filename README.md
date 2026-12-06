@@ -149,6 +149,17 @@ Every number comes from committed runs, with the raw model output and the decisi
 
 The project was called Cloak until 2026-07-19, and the recorded evidence keeps that name.
 
+Replay the committed historical reports and exercise the local ladder without contacting a service:
+
+```sh
+uv run python backend/scripts/cache_replay.py --out-dir evaluation/replay
+uv run python backend/scripts/offline_ladder.py --fake-l2-l3 --report evaluation/replay/local.json
+```
+
+The replay validates the fixture and recorded protocol versions, not the current controller's
+effectiveness. Omit `--fake-l2-l3` to exercise the installed local models. The offline ladder
+reports tier results on the initial working copy, not ground-truth anonymity or utility.
+
 ## Try it without an API key or Ollama
 
 You need [Node.js 22](https://nodejs.org/en/download/archive/v22), pnpm 10.17, and

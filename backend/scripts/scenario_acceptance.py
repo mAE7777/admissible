@@ -636,12 +636,14 @@ def record_failed_attempt(
     del failures[:-50]
 
 
-def cache_is_current(result: object, case: AcceptanceCase) -> bool:
+def cache_is_current(
+    result: object, case: AcceptanceCase, *, controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> bool:
     return (
         isinstance(result, dict)
         and result.get("status") == "ok"
         and result.get("case_fingerprint") == case_fingerprint(case)
-        and result.get("controller_protocol_version") == CONTROLLER_PROTOCOL_VERSION
+        and result.get("controller_protocol_version") == controller_version
         and result.get("task_prompt_version") == TASK_PROMPT_VERSION
         and result.get("linkage_protocol_version") == LINKAGE_PROTOCOL_VERSION
         and result_models_are_gpt_56(result)
@@ -963,13 +965,20 @@ def _trace_conflicts(events: list[dict[str, Any]]) -> str:
     return " | ".join(facts[:5])
 
 
-def write_report(path: Path, corpus: AcceptanceCorpus, results: dict[str, Any]) -> None:
+def write_report(
+    path: Path, corpus: AcceptanceCorpus, results: dict[str, Any], *,
+    controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> None:
     scenario_results: dict[str, Any] = results["scenarios"]
-    complete = all(cache_is_current(scenario_results.get(case.scenario_id), case) for case in corpus.scenarios)
+
+    def eligible(case: AcceptanceCase) -> bool:
+        return cache_is_current(scenario_results.get(case.scenario_id), case, controller_version=controller_version)
+
+    complete = all(eligible(case) for case in corpus.scenarios)
     scored = [
         scenario_results[case.scenario_id]
         for case in corpus.scenarios
-        if cache_is_current(scenario_results.get(case.scenario_id), case)
+        if eligible(case)
     ]
     average_utility = sum(int(item["utility"]["score"]) for item in scored) / len(scored) if scored else 0.0
     auxiliary_free_passes = sum(
@@ -1033,6 +1042,7 @@ def write_report(path: Path, corpus: AcceptanceCorpus, results: dict[str, Any]) 
         "",
         f"- Date: {datetime.now().astimezone().date().isoformat()}",
         f"- Status: **{'complete' if complete else 'partial'}**",
+        f"- Controller protocol: `{controller_version}`",
         f"- Scenarios scored: {len(scored)}/{len(corpus.scenarios)}",
         (
             f"- Primary web-enabled auxiliary-linkage privacy passes: {realistic_passes}/{len(scored)} "
@@ -1084,7 +1094,7 @@ def write_report(path: Path, corpus: AcceptanceCorpus, results: dict[str, Any]) 
     ]
     for case in corpus.scenarios:
         result = scenario_results.get(case.scenario_id)
-        if not cache_is_current(result, case):
+        if not eligible(case):
             lines.append(f"| `{case.scenario_id}` | not run | not run | not run | — | — | — |")
             continue
         assert isinstance(result, dict)
@@ -1107,7 +1117,7 @@ def write_report(path: Path, corpus: AcceptanceCorpus, results: dict[str, Any]) 
     lines.extend(["", "## Scenario detail", ""])
     for case in corpus.scenarios:
         result = scenario_results.get(case.scenario_id)
-        if not cache_is_current(result, case):
+        if not eligible(case):
             continue
         assert isinstance(result, dict)
         realistic = result["privacy"]["realistic"]
@@ -1239,6 +1249,8 @@ async def async_main() -> int:
         print(json.dumps({"mode": args.mode, "selected": len(selected), "new_remote_calls": 0}))
         return 0
 
+    if args.max_new_remote_calls == 0:
+        raise ValueError("No current scenario cache for these cases; zero-call mode did not contact the service.")
     anonymizer = OllamaAnonymizer()
     if not await anonymizer.ready():
         raise RuntimeError(f"Ollama model {anonymizer.model} is not ready.")

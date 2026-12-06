@@ -243,7 +243,10 @@ def _rate_row(label: str, results: list[dict[str, Any]]) -> tuple[str, float]:
     return row, rate
 
 
-def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]) -> None:
+def write_report(
+    path: Path, cases: list[BenchmarkCase], results: dict[str, Any], *,
+    controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> None:
     case_results: dict[str, Any] = results["cases"]
     complete = all(
         case.case_id in case_results
@@ -251,6 +254,7 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
             condition_cache_is_current(
                 condition,
                 case_results[case.case_id].get("conditions", {}).get(condition),
+                controller_version=controller_version,
             )
             for condition in CONDITIONS
         )
@@ -294,6 +298,7 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
         "",
         f"- Date: {datetime.now().astimezone().date().isoformat()}",
         f"- Status: **{'complete' if complete else 'partial'} reported smoke set**",
+        f"- Controller protocol: `{controller_version}`",
         f"- Headline: **{headline}**",
         f"- Sample: {len(cases)} English synthetic cases; {qualified}/{len(cases)} raw-identifiable",
         f"- Attacker: fixed cross-family GPT-5.6 adapter; returned models: {', '.join(returned_models) or 'not run'}",
@@ -487,14 +492,16 @@ def select_cases(mode: str, case_ids: list[str]) -> list[BenchmarkCase]:
     return [by_id[case_id] for case_id in selected_ids]
 
 
-def condition_cache_is_current(condition: Condition, result: object) -> bool:
+def condition_cache_is_current(
+    condition: Condition, result: object, *, controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> bool:
     if not isinstance(result, dict) or result.get("status") not in (
         {"ok", "local_hold"} if condition == "cloak" else {"ok"}
     ):
         return False
     if condition != "cloak":
         return True
-    return result.get("controller_protocol_version") == CONTROLLER_PROTOCOL_VERSION
+    return result.get("controller_protocol_version") == controller_version
 
 
 def main() -> int:
