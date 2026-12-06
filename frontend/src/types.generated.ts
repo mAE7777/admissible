@@ -93,6 +93,15 @@ export type RestoreResult = {
   unknown_tokens: Array<string>;
 };
 
+export type RosterStatus = {
+  count: number;
+};
+
+export type RosterUpload = {
+  format: "csv" | "json";
+  text: string;
+};
+
 export type SanitizedCandidate = {
   text: string;
   sha256: string;
@@ -111,6 +120,15 @@ export type SessionCreateResponse = {
   identifier_candidates: Array<IdentifierCandidate>;
 };
 
+export type TierOutcome = {
+  tier: "L0" | "L1" | "L2" | "L3" | "L4";
+  version: string;
+  status: "pass" | "hold" | "unavailable" | "skipped";
+  findings: number;
+  subject_rank: number | null;
+  roster_size: number | null;
+};
+
 export type TraceEvent = {
   event_id: string;
   mode: "live" | "recorded";
@@ -127,7 +145,8 @@ export type TraceEvent = {
   patch: PatchProposal | null;
   utility: UtilityLedger | null;
   conflicting_facts: Array<string>;
-  reason: "invalid_request" | "not_found" | "not_confirmed" | "session_busy" | "already_run" | "remote_consent_required" | "attacker_unavailable" | "attacker_error" | "privacy_regression" | "holdout_reidentified" | "unusable_evidence" | "task_conflict" | "edit_limit" | "call_limit" | "no_valid_edit" | "internal_error" | "cleared" | null;
+  reason: "invalid_request" | "not_found" | "not_confirmed" | "session_busy" | "already_run" | "remote_consent_required" | "attacker_unavailable" | "attacker_error" | "privacy_regression" | "holdout_reidentified" | "unusable_evidence" | "task_conflict" | "edit_limit" | "call_limit" | "no_valid_edit" | "internal_error" | "cleared" | "local_risk" | "tier_unavailable" | null;
+  tiers: Array<TierOutcome>;
   calls_used: number;
   timestamp: string;
 };

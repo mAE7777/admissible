@@ -12,6 +12,7 @@ from admissible.models import (
     IdentifierCandidate,
     ProtectedSubject,
     ReasonCode,
+    RosterEntry,
     SanitizedCandidate,
     SessionCreateResponse,
 )
@@ -167,6 +168,7 @@ class Session:
     remote_attempts: int = 0
     phase: SessionPhase = SessionPhase.DRAFT
     remote_consent: bool = False
+    roster: tuple[RosterEntry, ...] = ()
 
     def require_idle(self) -> None:
         if self.phase in (SessionPhase.RUNNING, SessionPhase.PROBING):
@@ -296,7 +298,7 @@ class SessionStore:
         self._sessions.pop(session_id, None)
 
 
-def suggest_identifiers(text: str) -> list[IdentifierCandidate]:
+def suggest_identifiers(text: str, *, limit: int | None = 100) -> list[IdentifierCandidate]:
     found: list[tuple[str, str, int, int]] = []
     for label, pattern in (
         ("Email", EMAIL),
@@ -327,4 +329,4 @@ def suggest_identifiers(text: str) -> list[IdentifierCandidate]:
                 occurrence_count=text.count(value),
             )
         )
-    return unique[:100]
+    return unique[:limit]

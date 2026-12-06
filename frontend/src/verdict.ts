@@ -1,5 +1,13 @@
 import type { TraceEvent } from "./types";
 
+const tierNames = {
+  L0: "L0 identifier rules",
+  L1: "L1 local named-entity recognition",
+  L2: "L2 local clue detection",
+  L3: "L3 supplied-roster linkage",
+  L4: "L4 GPT-5.6 text-only testing",
+} as const;
+
 export type RunVerdict =
   | {
       kind: "passed";
@@ -23,7 +31,24 @@ export type RunVerdict =
     };
 
 export function verdictFrom(event: TraceEvent | undefined): RunVerdict | null {
+  const tiers = event?.tiers ?? [];
   if (event?.phase === "run_passed") {
+    const distinctTiers = tiers.filter((tier) => tier.status === "pass");
+    if (distinctTiers.length > 0) {
+      const excluded = tiers
+        .filter((tier) => tier.status !== "pass")
+        .map((tier) => `${tierNames[tier.tier]} (${tier.status})`);
+      return {
+        kind: "passed",
+        label: "Cleared",
+        headline: "Cleared against the listed checks, not a guarantee of anonymity.",
+        explanation: event.detail,
+        testedScope: distinctTiers.map((tier) => tierNames[tier.tier]).join(", "),
+        excludedScope: [...excluded, "unlisted data and attackers"].join(", "),
+        conflictingFacts: [],
+        integrity: "The ruling applies only to the listed checks and this exact working copy.",
+      };
+    }
     return {
       kind: "passed",
       label: "Cleared",
@@ -41,16 +66,20 @@ export function verdictFrom(event: TraceEvent | undefined): RunVerdict | null {
 
   const conflictingFacts = Array.from(new Set(event.conflicting_facts));
   const taskConflict = conflictingFacts.length > 0;
+  const heldTiers = tiers.filter((tier) => tier.status === "hold");
+  const localHold = heldTiers.some((tier) => tier.tier !== "L4");
   return {
     kind: "refused",
     label: "Held",
-    headline: taskConflict
+    headline: taskConflict && !localHold
       ? "Held. The fact that identifies them is the fact your task needs."
       : "Held. No clearance was established.",
-    explanation: taskConflict
+    explanation: taskConflict && !localHold
       ? "The same facts that identify the subject are facts the downstream task needs. They were left unchanged."
       : event.detail,
-    testedScope: taskConflict
+    testedScope: heldTiers.length
+      ? heldTiers.map((tier) => tierNames[tier.tier]).join(", ")
+      : taskConflict
       ? "The configured attacker still linked these facts to the protected subject"
       : "The configured attack protocol stopped before a scoped pass",
     excludedScope: taskConflict

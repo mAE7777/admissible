@@ -4,7 +4,8 @@
 
 - The browser talks only to the loopback FastAPI service.
 - The backend is the sole holder of raw text, confirmed identifiers, utility pins, surrogate-vault values, and restored output.
-- Product sessions give `OpenAIAttacker` only sanitized candidates in a `SanitizedEnvelope`; no other module can call the OpenAI client.
+- With per-session consent, product sessions give `OpenAIAttacker` only sanitized candidates in a
+  `SanitizedEnvelope`. L3 roster records remain in memory and are provided only to the local L3 adapter.
 - The benchmark-only exception can select a committed synthetic raw fixture by case ID. Its strict empty body rejects caller-supplied document text.
 - The explicit scenario-acceptance script is a second evaluation-only exception: it may send only committed
   public/synthetic fixtures, synthetic private-person rosters, and their generated task answers to GPT-5.6. It is not
@@ -22,7 +23,8 @@
 |---|---|---|
 | POST | `/api/sessions` | Normalize and validate pasted text; return local suggestions. |
 | POST | `/api/sessions/{id}/confirm` | Confirm task, subject, aliases, identifiers, and utility pins; return the first sanitized candidate. |
-| POST | `/api/sessions/{id}/runs` | Stream the core attack loop as server-sent events. |
+| PUT | `/api/sessions/{id}/roster` | Replace the local-only CSV/JSON roster of identities and optional profiles on a ready session. |
+| POST | `/api/sessions/{id}/runs` | Stream verification; the terminal event lists passing, held, unavailable, and skipped tiers. |
 | POST | `/api/sessions/{id}/runs/{run_id}/causal` | Run one explicit counterfactual/control pair. |
 | POST | `/api/sessions/{id}/restore` | Restore exact known surrogate surfaces and return diagnostics. |
 | DELETE | `/api/sessions/{id}` | Destroy raw text, vault, candidates, and live trace. |

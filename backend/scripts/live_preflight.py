@@ -101,6 +101,10 @@ def main() -> int:
                 )
 
             if not models:
+                if events[-1]["phase"] == "run_blocked" and events[-1].get("reason") in (
+                    "local_risk", "task_conflict", "tier_unavailable",
+                ):
+                    raise RuntimeError("The local gate held the fixture; remote preflight was not exercised.")
                 raise RuntimeError("No credentialed attacker result was observed.")
             if max_calls > 8:
                 raise RuntimeError("Attacker call ceiling was exceeded.")

@@ -17,6 +17,7 @@ from admissible.models import (
     ReasonCode,
     SanitizedCandidate,
     SanitizedEnvelope,
+    TierOutcome,
     TraceEvent,
     UtilityLedger,
 )
@@ -39,12 +40,13 @@ from admissible.services.attacker import (
 )
 from admissible.services.ollama import LocalAnonymizer
 from admissible.sessions import Session, SessionPhase, SessionStateError
+from admissible.tiers import L4_VERSION, TierRegistry
 
 MAX_CALLS = 8
 NOMINAL_MAX_CALLS = 5
 MAX_EDITS = 7
 MAX_PATCHES_PER_ATTACK = 2
-CONTROLLER_PROTOCOL_VERSION = "cloak-core-2026-07-16.v11"
+CONTROLLER_PROTOCOL_VERSION = "admissible-core.v12"
 
 
 def _event(
@@ -62,6 +64,7 @@ def _event(
     utility: UtilityLedger | None = None,
     conflicting_facts: list[str] | None = None,
     reason: ReasonCode | None = None,
+    tiers: list[TierOutcome] | None = None,
 ) -> TraceEvent:
     return TraceEvent(
         event_id=f"{run_id}:{phase}:{uuid.uuid4().hex[:6]}",
@@ -78,6 +81,7 @@ def _event(
         utility=utility,
         conflicting_facts=conflicting_facts or [],
         reason=reason,
+        tiers=tiers or [],
     )
 
 
@@ -106,9 +110,12 @@ def _contains_generated_text(quote: str, generated_spans: set[str]) -> bool:
 
 
 class Controller:
-    def __init__(self, attacker: Attacker, anonymizer: LocalAnonymizer) -> None:
+    def __init__(
+        self, attacker: Attacker, anonymizer: LocalAnonymizer, tiers: TierRegistry | None = None
+    ) -> None:
         self.attacker = attacker
         self.anonymizer = anonymizer
+        self.tiers = tiers
 
     async def run(self, session: Session) -> AsyncGenerator[str]:
         async with aclosing(self.events(session)) as events:
@@ -128,7 +135,7 @@ class Controller:
         session.last_run_id = run_id
         terminal = False
         try:
-            async with aclosing(self._run_remote(session, run_id)) as events:
+            async with aclosing(self._run_policy(session, run_id)) as events:
                 async for event in events:
                     if event.phase in ("run_passed", "run_blocked"):
                         if event.candidate is not None:
@@ -174,7 +181,82 @@ class Controller:
         session.attacker_calls_used += 1
         return await self.attacker.attack(envelope)
 
-    async def _run_remote(self, session: Session, run_id: str) -> AsyncGenerator[TraceEvent]:
+    async def _run_policy(self, session: Session, run_id: str) -> AsyncGenerator[TraceEvent]:
+        if self.tiers is None:
+            async with aclosing(self._run_remote(session, run_id)) as events:
+                async for event in events:
+                    yield event
+            return
+        initial = session.candidate
+        if initial is None:
+            yield self._blocked(session, run_id, "not_confirmed", "Confirm the document before testing.")
+            return
+        outcomes, clues = await asyncio.to_thread(self.tiers.assess, session, initial)
+        gate = self._local_decision(session, run_id, initial, outcomes, clues)
+        if gate is not None:
+            yield gate
+            return
+        if not session.remote_consent:
+            yield _event(
+                run_id=run_id, phase="run_passed", title="Cleared against the available local tiers",
+                detail="Only the listed passing tiers were tested. No remote request was made.",
+                status="passed", calls=0, candidate=initial, reason="cleared",
+                tiers=[*outcomes, TierOutcome(tier="L4", version=L4_VERSION, status="skipped")],
+            )
+            return
+        local_results = {initial.sha256: (outcomes, clues)}
+        async with aclosing(self._run_remote(session, run_id, local_results)) as events:
+            async for event in events:
+                if event.phase not in ("run_passed", "run_blocked"):
+                    yield event
+                    continue
+                if event.tiers:
+                    yield event
+                    return
+                final = event.candidate
+                final_outcomes = local_results.get(final.sha256, ([], []))[0] if final is not None else []
+                l4 = TierOutcome(
+                    tier="L4", version=L4_VERSION,
+                    status=(
+                        "pass" if event.phase == "run_passed"
+                        else "unavailable" if event.reason in (
+                            "attacker_unavailable", "attacker_error", "call_limit", "internal_error",
+                        )
+                        else "hold"
+                    ),
+                )
+                yield event.model_copy(update={"tiers": [*final_outcomes, l4]})
+
+    @staticmethod
+    def _local_decision(
+        session: Session, run_id: str, candidate: SanitizedCandidate,
+        outcomes: list[TierOutcome], clues: list[str],
+    ) -> TraceEvent | None:
+        held = any(outcome.status == "hold" for outcome in outcomes)
+        mandatory = {"L0", "L3"} if session.roster else {"L0"}
+        measured = {outcome.tier for outcome in outcomes if outcome.status in {"pass", "hold"}}
+        if not held and mandatory <= measured:
+            return None
+        facts = [*session.pins, *deterministic_task_facts(session.task, candidate.text)]
+        conflicts = list(dict.fromkeys(
+            fact for fact in facts if any(fact in clue or clue in fact for clue in clues)
+        ))[:10]
+        return _event(
+            run_id=run_id, phase="run_blocked", title="Local policy held the document",
+            detail=(
+                "An available local check found identifying evidence."
+                if held else "A required local check could not run."
+            ),
+            status="blocked", calls=session.attacker_calls_used, candidate=candidate,
+            reason="task_conflict" if conflicts else "local_risk" if held else "tier_unavailable",
+            conflicting_facts=conflicts,
+            tiers=[*outcomes, TierOutcome(tier="L4", version=L4_VERSION, status="skipped")],
+        )
+
+    async def _run_remote(
+        self, session: Session, run_id: str,
+        local_results: dict[str, tuple[list[TierOutcome], list[str]]] | None = None,
+    ) -> AsyncGenerator[TraceEvent]:
         if session.subject is None or session.candidate is None or session.original_sanitized is None:
             raise ValueError("Confirm the protected subject before starting the attack.")
         candidate = session.candidate
@@ -228,6 +310,13 @@ class Controller:
 
         try:
             while session.remote_attempts < MAX_CALLS - 1:  # reserve one call for the holdout
+                if self.tiers is not None and local_results is not None and candidate.sha256 not in local_results:
+                    outcomes, clues = await asyncio.to_thread(self.tiers.assess, session, candidate)
+                    local_results[candidate.sha256] = (outcomes, clues)
+                    gate = self._local_decision(session, run_id, candidate, outcomes, clues)
+                    if gate is not None:
+                        yield gate
+                        return
                 phase: Literal["discovery", "post_edit"] = "discovery" if edits == 0 else "post_edit"
                 yield _event(
                     run_id=run_id,
@@ -667,7 +756,7 @@ class Controller:
             detail="The reserved holdout could not complete within the eight-call ceiling.",
             status="blocked",
             calls=calls,
-            candidate=candidate,
+            candidate=best_candidate,
             reason="call_limit",
         )
 

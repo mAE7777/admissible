@@ -35,6 +35,7 @@ function App() {
   const [task, setTask] = useState("");
   const [pins, setPins] = useState("");
   const [allowRemote, setAllowRemote] = useState(false);
+  const [roster, setRoster] = useState<File | null>(null);
   const [candidate, setCandidate] = useState<SanitizedCandidate | null>(null);
   const [events, setEvents] = useState<TraceEvent[]>([]);
   const [mode, setMode] = useState<"live" | "recorded">("live");
@@ -126,12 +127,27 @@ function App() {
   }
 
   async function startAttack() {
-    if (!session || !health?.attacker_ready || !allowRemote) return;
+    if (!session || busy) return;
+    setBusy(true);
     setMode("live");
     setStage("running");
     setEvents([]);
     setError("");
     setCausal({});
+    try {
+      if (roster) {
+        if (roster.size > 512_000) throw new Error("The roster file must be no larger than 512 KB.");
+        await api.putRoster(session.session_id, {
+          format: roster.name.toLowerCase().endsWith(".json") ? "json" : "csv",
+          text: await roster.text(),
+        });
+      }
+    } catch (cause) {
+      setError(message(cause));
+      setStage("ready");
+      setBusy(false);
+      return;
+    }
     try {
       await streamRun(session.session_id, (event) => {
         setEvents((current) => [...current, event]);
@@ -142,6 +158,8 @@ function App() {
       setEvents((current) => current.filter((event) => event.phase !== "run_passed"));
       setError(message(cause));
       setStage("finished");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -211,6 +229,7 @@ function App() {
     setRestoreResult(null);
     setMode("live");
     setAllowRemote(false);
+    setRoster(null);
   }
 
   return (
@@ -242,8 +261,8 @@ function App() {
             <div className="paste-stage">
               <p className="landing-thesis">
                 Paste a document and name the person it must protect. Admissible replaces identifying details on
-                this device, then tests whether GPT-5.6 can still tell who the document is about. Only text that
-                passes the test can be copied out.
+                this device, then checks the working copy locally. You can also opt in to GPT-5.6 testing.
+                Only a cleared copy can be copied out.
               </p>
               <textarea
                 className="document-input"
@@ -360,20 +379,29 @@ function App() {
               </div>
               {stage === "ready" && (
                 <div className="run-gate">
+                  <label>
+                    Optional local roster (CSV or JSON with identity and optional profile)
+                    <input
+                      type="file"
+                      accept=".csv,.json"
+                      onChange={(event) => setRoster(event.target.files?.[0] ?? null)}
+                    />
+                  </label>
                   <p>
-                    GPT-5.6 receives only this working copy. The original text, identity, task, and replacement map stay local.
+                    {allowRemote
+                      ? "Local checks run first. Only this working copy can go to GPT-5.6."
+                      : "Only local checks will run. Nothing is sent to an external model."}
                   </p>
                   <button
                     className="primary-button"
-                    disabled={!health?.attacker_ready || !allowRemote}
+                    disabled={busy}
                     onClick={startAttack}
                   >
-                    Test who GPT-5.6 can identify
+                    {allowRemote ? "Test locally and with GPT-5.6" : "Test on this device"}
                   </button>
-                  {!health?.attacker_ready && (
-                    <p className="blocked-note">OPENAI_API_KEY is missing. Live verification stays blocked; no fallback model will run.</p>
+                  {allowRemote && !health?.attacker_ready && (
+                    <p className="blocked-note">If GPT-5.6 is unavailable, the run cannot clear with remote testing requested.</p>
                   )}
-                  {!allowRemote && <p className="blocked-note">Remote testing was not approved for this copy.</p>}
                 </div>
               )}
               {hasPassed && (
@@ -415,7 +443,7 @@ function App() {
         <aside className="attack-rail" aria-label="Re-identification attack trace">
           <div className="rail-heading">
             <div>
-              <h2>Who does GPT-5.6 think this is?</h2>
+              <h2>Re-identification checks</h2>
             </div>
             <span className={`mode-label ${mode}`}>{mode === "live" ? "Live" : "Recorded · synthetic"}</span>
           </div>

@@ -4,23 +4,34 @@ Check a sensitive document before you hand it to an AI.
 
 admissible runs on your machine. You paste a document and name the person it must protect. It
 replaces that person's name and other direct identifiers, such as emails, phone numbers, addresses,
-ID numbers, and organizations, with natural stand-ins it can reverse. Then it asks a remote model,
-GPT-5.6, to work out who the document is about, and rewrites the contextual clues that still give
-the person away.
+ID numbers, and organizations, with natural stand-ins it can reverse. The working copy is checked
+locally first. You can optionally authorize GPT-5.6 to test the copy for contextual clues.
 
 The remote model cannot edit anything. Local code checks each guess against the real identity and
 each quoted clue against the text. Only then does admissible rewrite the quoted passage with a local
-model, and it changes nothing else. The attacker fails when the person is not among its top five guesses. A document is
-cleared only when the attacker fails twice: once in the attack-and-edit loop, and once on a separate
-final attempt. You can copy out only cleared text. When the AI's answer comes back, admissible puts
+model, and it changes nothing else. A GPT-5.6 clearance requires the person to be absent from the
+top five guesses both in discovery and in a separate holdout. Every clearance names the checks
+that passed, not a guarantee of anonymity. You can copy out only cleared text. When the AI's answer comes back, admissible puts
 the real names back on your machine.
 
 So far, test documents clear against an attacker that reads only the text. When the attacker could
 also search the web and match outside records, it identified the person in every test document, and
 admissible refused to release any of them. The numbers are in [Results so far](#results-so-far).
 
-To see it without an API key or Ollama, use the recorded demo in
+To try live local checks or the recorded demo without an API key or Ollama, see
 [Try it without an API key or Ollama](#try-it-without-an-api-key-or-ollama).
+
+| Tier | Check |
+| --- | --- |
+| L0 | Built-in direct identifier rules |
+| L1 | Local English spaCy NER; requires an installed `en_core_web_sm` 3.8.0 model |
+| L2 | Local clues, when the `admissible_local` package and its model are installed |
+| L3 | Local top-five linkage against an optional roster, when the package and its model are installed |
+| L4 | GPT-5.6 discovery and holdout; only with explicit consent |
+
+Upload a roster as CSV with an `identity` header and optional `profile` column, or as a JSON array
+of objects with the same keys. Include the protected person. The roster stays on this device,
+and a supplied roster must be tested before the run can clear.
 
 ## Local code decides every change
 
@@ -42,8 +53,8 @@ claim before any text changes. The rules are code, not prompts:
 
 ## Why does a privacy tool talk to OpenAI at all?
 
-Something has to attack the document. A test against a capable model is the only evidence that the
-clues are gone.
+Local checks do not establish whether a remote model can infer the subject from background knowledge.
+Opting in adds that test; it does not turn the clearance into an anonymity guarantee.
 
 Only sanitized text crosses the boundary. Your raw text, the real identities, the table of
 stand-ins, your task, and the restored output never leave your machine. The attacker is fixed to

@@ -23,6 +23,8 @@ from admissible.models import (
     RecordedRun,
     RestoreRequest,
     RestoreResult,
+    RosterStatus,
+    RosterUpload,
     SanitizedEnvelope,
     SessionCreateRequest,
     SessionCreateResponse,
@@ -30,6 +32,7 @@ from admissible.models import (
 from admissible.services.attacker import OpenAIAttacker
 from admissible.services.ollama import OllamaAnonymizer
 from admissible.sessions import Session, SessionStateError, SessionStore
+from admissible.tiers import TierRegistry, parse_roster
 
 app = FastAPI(
     title="Admissible local controller",
@@ -70,14 +73,14 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(ALLOWED_ORIGINS),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
 store = SessionStore()
 attacker = OpenAIAttacker()
 anonymizer = OllamaAnonymizer()
-controller = Controller(attacker=attacker, anonymizer=anonymizer)
+controller = Controller(attacker=attacker, anonymizer=anonymizer, tiers=TierRegistry())
 
 
 def _error(status_code: int, reason: ReasonCode, detail: str) -> HTTPException:
@@ -156,6 +159,19 @@ async def run_session(session_id: str) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@app.put("/api/sessions/{session_id}/roster", response_model=RosterStatus)
+async def put_roster(session_id: str, request: RosterUpload) -> RosterStatus:
+    session = _session(session_id)
+    try:
+        session.require_ready()
+        session.roster = parse_roster(request)
+    except SessionStateError as exc:
+        raise _error(409, exc.reason, str(exc)) from exc
+    except ValueError as exc:
+        raise _error(422, "invalid_request", str(exc)) from exc
+    return RosterStatus(count=len(session.roster))
 
 
 @app.post("/api/sessions/{session_id}/runs/{run_id}/causal", response_model=CausalResult)

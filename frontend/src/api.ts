@@ -5,6 +5,8 @@ import type {
   Health,
   RecordedRun,
   RestoreResult,
+  RosterStatus,
+  RosterUpload,
   SessionDraft,
   TraceEvent,
 } from "./types";
@@ -37,6 +39,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
   demo: (slug: "harbor" | "task-conflict") => requestJson<RecordedRun>(`/api/demo-runs/${slug}`),
+  putRoster: (sessionId: string, roster: RosterUpload) =>
+    requestJson<RosterStatus>(`/api/sessions/${sessionId}/roster`, {
+      method: "PUT",
+      body: JSON.stringify(roster),
+    }),
   restore: (sessionId: string, text: string) =>
     requestJson<RestoreResult>(`/api/sessions/${sessionId}/restore`, {
       method: "POST",

@@ -167,6 +167,19 @@ def run_cloak_condition(client: httpx.Client, case: BenchmarkCase) -> dict[str, 
             event_candidate = event.get("candidate")
             if isinstance(event_candidate, dict) and event_candidate.get("sha256") == final_hash:
                 final_attacks.append(attack)
+        if not final_attacks and final.get("phase") == "run_blocked" and any(
+            tier.get("tier") != "L4" and tier.get("status") == "hold" for tier in final.get("tiers", [])
+        ):
+            return {
+                "status": "local_hold",
+                "reidentified": None,
+                "rank": None,
+                "calls": max(int(event.get("calls_used", 0)) for event in events),
+                "final_phase": final["phase"],
+                "candidate_sha256": final_hash,
+                "controller_protocol_version": CONTROLLER_PROTOCOL_VERSION,
+                "trace_events": events,
+            }
         if not final_attacks:
             raise RuntimeError("No GPT-5.6 result scored the full loop's final candidate.")
         ranks = [
@@ -212,6 +225,8 @@ def wilson_interval(reidentified: int, total: int, z: float = 1.96) -> tuple[flo
 
 
 def _condition_cell(result: dict[str, Any] | None) -> str:
+    if result and result.get("status") == "local_hold":
+        return "Local hold; not scored by GPT-5.6"
     if not result or result.get("status") != "ok":
         return "not run"
     if result["reidentified"]:
@@ -473,7 +488,9 @@ def select_cases(mode: str, case_ids: list[str]) -> list[BenchmarkCase]:
 
 
 def condition_cache_is_current(condition: Condition, result: object) -> bool:
-    if not isinstance(result, dict) or result.get("status") != "ok":
+    if not isinstance(result, dict) or result.get("status") not in (
+        {"ok", "local_hold"} if condition == "cloak" else {"ok"}
+    ):
         return False
     if condition != "cloak":
         return True
