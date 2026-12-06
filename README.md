@@ -1,238 +1,72 @@
 # admissible
 
-Check a sensitive document before you hand it to an AI.
+Redacting names from a sensitive document doesn't remove the clues that can identify someone.<br>
+**Market signal:** 78% of surveyed AI users brought their own AI tools to work ([Microsoft/LinkedIn, 2024](https://news.microsoft.com/2024/05/08/microsoft-and-linkedin-release-the-2024-work-trend-index-on-the-state-of-ai-at-work/)).<br>
+Admissible gives people and agents a local gate before they share a document: release a tested copy with a signed receipt, or hold it and explain why.
 
-admissible runs on your machine. You paste a document and name the person it must protect. It
-replaces that person's name and other direct identifiers, such as emails, phone numbers, addresses,
-ID numbers, and organizations, with natural stand-ins it can reverse. The working copy is checked
-locally first. You can optionally authorize GPT-5.6 to test the copy for contextual clues.
+## Try the offline demo
 
-A clearance names the checks that passed; it is not a guarantee of anonymity.
-
-So far, test documents clear against an attacker that reads only the text. When the attacker could
-also search the web and match outside records, it identified the person in every test document, and
-admissible refused to release any of them. The numbers are in [Results so far](#results-so-far).
-
-To try live local checks or the recorded demo without an API key or Ollama, see
-[Try it without an API key or Ollama](#try-it-without-an-api-key-or-ollama).
-
-| Tier | Check |
-| --- | --- |
-| L0 | Built-in direct identifier rules |
-| L1 | Local English spaCy NER; requires an installed `en_core_web_sm` 3.8.0 model |
-| L2 | Local clues, when the `admissible_local` package and its model are installed |
-| L3 | Local top-five linkage against an optional roster, when the package and its model are installed |
-| L4 | GPT-5.6 discovery and holdout; only with explicit consent |
-
-Upload a roster as CSV with an `identity` header and optional `profile` column, or as a JSON array
-of objects with the same keys. Include the protected person. The roster stays on this device,
-and a supplied roster must be tested before the run can clear.
-
-A live clearance includes a signed release receipt in the terminal API event. Save the
-`receipt` object as JSON and run:
-
-```sh
-uv run admissible verify receipt.json --candidate cleared.txt
-```
-
-The signature binds the exact UTF-8 candidate hash, policy version, tier outcomes and versions,
-and run limits. It does not attest that the document is anonymous. Without `--candidate`, the
-command verifies the receipt but not a separate document. Verification trusts this installation's
-key, not a key supplied in the receipt. Keep the key private and retain it to verify older
-receipts. It is created on the first clearance at
-`${XDG_STATE_HOME:-$HOME/.local/state}/admissible/receipt.ed25519` unless `ADMISSIBLE_SIGNING_KEY`
-sets a different path.
-
-## Run from a checkout or wheel
-
-With Node.js and pnpm on PATH, build and launch the packaged app from the repository root:
+From a checkout with [uv](https://docs.astral.sh/uv/), Node.js 22 and pnpm 10.17 on PATH:
 
 ```sh
 uvx --from . admissible serve
 ```
 
-Open <http://127.0.0.1:8787>. The UI and API share that origin. A prebuilt wheel includes the
-UI and does not need Node.js or pnpm at runtime:
-`uvx --from ./dist/admissible-0.1.0-py3-none-any.whl admissible serve`.
+Open <http://127.0.0.1:8787>. Pick **Watch the gate clear a document** or **Watch the gate hold a document**. Both are recorded synthetic runs: no API key, Ollama, or model downloads. The first build may fetch dependencies; the demo runs offline once installed.
 
-For scripts and agents:
+[See a scoped clearance](evaluation/screenshots/verdict-live-desktop.png) · [See a hold](evaluation/screenshots/verdict-refusal-mobile.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph LOCAL["On your device · browser / CLI / MCP"]
+        IN["Document + subject + task"] --> VAULT["Confirm identifiers and must-keep facts; replace identifiers locally"]
+        VAULT --> L0["L0 · direct identifier rules"]
+        L0 --> L1["L1 · spaCy named entities"]
+        L1 --> L2["L2 · local contextual clue detector"]
+        L2 --> L3["L3 · local linkage against an optional roster"]
+        L3 --> GATE["Local controller · consent, exact spans, task facts, edit limits"]
+        GATE --> RESULT["Scoped clearance + signed receipt, or hold"]
+    end
+    subgraph REMOTE["Outside your device"]
+        L4["L4 · GPT-5.6 discovery + separate holdout"]
+    end
+    GATE -->|"Opt-in only: working copy before clearance"| L4
+    L4 -->|"Ranked guesses + quoted clues"| GATE
+```
+
+The raw document, task, roster, vault, and restore operation stay local in the product. If you opt into L4, the working copy may still identify someone **when it is sent**. Remote guesses cannot edit it: a local Ollama model can propose a rewrite, but deterministic code authorizes the exact span, preserves task facts, and rolls back regressions. If an identifying fact is essential to the task, the gate holds and names the conflict.
+
+## Evidence, not an anonymity claim
+
+| Evidence | Result | What it supports |
+|---|---|---|
+| **Historical** · [15 authored public-figure cases](evaluation/benchmark-smoke-report.md) | Re-identified: **15/15** raw → **9/15** direct-redaction baseline → **5/15** Admissible | Earlier controller, July 2026. Small smoke set, not a release bar. |
+| **Historical** · [5 fictional private-person scenarios](evaluation/scenario-acceptance-report.md) | Cleared: **5/5** text-only, **0/5** web + 64 synthetic records, **0/5** closed-world roster of four. Utility **94/100** mean, but only **1/5** strictly equivalent and **2/5** equal in practical value. | Whole workflow passed **0/5**. The text-only result did not survive auxiliary linkage. |
+| **Current** · [offline replay and ladder](backend/tests/test_offline_evaluation.py) | **15 + 5** archived cases replay with **0** remote calls; ladder exercises **20** cases with fake L2/L3 adapters. | Archive integrity and integration, not effectiveness of the current controller or models. |
+| **Current** · [browser verification](evaluation/playwright_ui_check.py) | **15** axe states, **0** violations; **35** requests, **0** unexpected origins. | Recorded and local live journeys exercised; not a comprehensive accessibility audit. |
+| **Pending · L2/L3 model results** | **Not measured here.** | Reserved for held-out clue detection and roster linkage results with real model artifacts. |
+
+The next question is whether local models can catch linkage before egress without holding too many usable documents. See the [decision trail](docs/decisions.tsv) and [guidance ablation](evaluation/ablation/report.md).
+
+## CLI, MCP and receipts
 
 ```sh
 uvx --from . admissible check document.txt --subject "Mara Voss" --task "Summarize the report"
+uvx --from . admissible verify receipt.json --candidate cleared.txt
 uvx --from . admissible mcp
 ```
 
-`check` prints JSON. Exit **0** includes `cleared_text` and `receipt`; **2** means hold and
-includes a machine-readable `reason` but no text; **1** means an input or execution error.
-The subject must match a local name suggestion exactly. The CLI and MCP confirm suggested
-non-person identifiers automatically. Use `--roster people.csv` or `--roster people.json` to
-require a local linkage check. Only `--allow-remote` authorizes GPT-5.6.
+- **CLI:** exit `0` prints JSON with `cleared_text` and `receipt`; `2` is a hold with a reason and no cleared text; `1` is an error. The subject must match a local suggestion. Add `--roster people.csv` (columns `identity`, optional `profile`) or a JSON array with those keys. Only `--allow-remote` enables L4.
+- **Receipt:** save the JSON `receipt` and the exact cleared UTF-8 bytes (no added newline), or download both from the UI. Ed25519 binds the candidate hash, policy and tier versions, outcomes, and limits to the local signing key. Without `--candidate`, verification authenticates the receipt only. Keep the signing key private and retain it to verify older receipts.
+- **MCP:** launch the command above in a trusted local stdio client. Tools are `check`, `restore`, and `verify`. Restore uses the cleared session ID in the same process. The server cannot control what your MCP client sends to its model.
+- **Readiness:** `uvx --from . admissible doctor` reports installed tiers, the configured loopback Ollama model and digest, key presence, port, and signing-key status as JSON. Exits: `0` ready, `2` degraded, `1` blocked.
 
-Configure a local MCP client to launch the command above with the checkout as its working
-directory, or point `--from` to the installed wheel. Tools are `check(text, subject, task,
-roster?, allow_remote?)`, `restore(session_id, text)`, and `verify(receipt, candidate?)`.
-The optional roster is an object with `format` and `text`. A cleared check returns a
-`session_id` for restore in the same MCP process. Vaults expire after inactivity and are not
-persisted. Use a local client that does not send raw tool arguments or restored output to a
-cloud model; the stdio server cannot control what its client shares.
+## Limits
 
-## Why does a privacy tool talk to OpenAI at all?
+- One protected person per run; English only; at most 12,000 normalized Unicode code points. A supplied roster stays local and must be tested before release. Unavailable or skipped tiers are not passes.
+- A clearance covers the exact tested bytes and checks. Unknown outside records, future attackers, and residual clues can change the result. A receipt is evidence of a check, not proof of anonymity.
+- Live L4 needs an OpenAI key; the optional local rewrite path uses loopback Ollama (default `qwen3.5:4b`). The app never sends the released copy to your downstream AI for you.
 
-Local checks do not establish whether a remote model can infer the subject from background knowledge.
-Opting in adds that test; it does not turn the clearance into an anonymity guarantee.
-
-If you opt in, the working copy goes to GPT-5.6 before clearance. It may still contain identifying
-clues. Admissible does not send the cleared copy to your downstream AI; you decide whether and
-where to share it.
-
-## Results so far
-
-A clearance means one specific attacker, with a specific amount of outside help, failed to identify
-the person. It is not a promise of anonymity.
-
-I tested five synthetic documents about fictional private people (an employment contract, a medical
-summary, an asylum declaration, a credit statement, and an HR complaint) against three attackers:
-
-| Attacker | Cleared | What happened |
-|---|---|---|
-| Reads only the cleaned text | 5/5 | The attacker could not name the person. This is a small fictional sample, so treat it as weak evidence. |
-| Reads the text, searches the web, and gets 64 matching outside records | 0/5 | The outside records linked every person back. admissible refused to release all five. |
-| Picks from a known list of four people | 0/5 | The worst case. admissible refused to release all five. |
-
-Answers produced from the cleaned documents scored a mean 94/100 against answers from the originals.
-A GPT-5.6 judge rated one of five strictly equivalent and two of five as giving the same practical
-value. Several answers still left out advice that the answer from the original document gave. Real
-names came back exactly in all five.
-
-On a separate set of 15 synthetic documents about public figures, the attacker identified the person
-in 100% of the original documents, 60% after a standard redaction of names and contact details, and
-33% after admissible. That set was measured on 2026-07-16 with an earlier version of the controller.
-
-The second row of the table is the main open problem. When the attacker has outside records,
-admissible currently refuses rather than clears.
-
-Every number comes from committed runs, with the raw model output and the decision on each clue:
-
-- [Scenario report](evaluation/scenario-acceptance-report.md) and its
-  [raw results](evaluation/scenario-acceptance-results.json)
-- [Public-figure benchmark report](evaluation/benchmark-smoke-report.md) and its
-  [raw results](evaluation/benchmark-smoke-results.json)
-- [UI and controller check](evaluation/ui-and-controller-check.md)
-
-The project was called Cloak until 2026-07-19, and the recorded evidence keeps that name.
-
-Replay the committed historical reports and exercise the local ladder without contacting a service:
-
-```sh
-uv run python backend/scripts/cache_replay.py --out-dir evaluation/replay
-uv run python backend/scripts/offline_ladder.py --fake-l2-l3 --report evaluation/replay/local.json
-```
-
-The replay validates the fixture and recorded protocol versions, not the current controller's
-effectiveness. Omit `--fake-l2-l3` to exercise the installed local models. The offline ladder
-reports tier results on the initial working copy, not ground-truth anonymity or utility.
-
-For a separate evaluation of repository guidance, see the [documentation ablation report](evaluation/ablation/report.md).
-
-## Try it without an API key or Ollama
-
-You need [Node.js 22](https://nodejs.org/en/download/archive/v22), pnpm 10.17, and
-[uv](https://docs.astral.sh/uv/getting-started/installation/). `uv` installs the pinned Python 3.12
-runtime if it is missing.
-
-```sh
-git clone https://github.com/mAE7777/admissible.git
-cd admissible
-corepack enable
-corepack prepare pnpm@10.17.0 --activate
-pnpm install --frozen-lockfile
-uv sync --frozen --all-groups
-pnpm dev
-```
-
-If `corepack` is unavailable, install pnpm 10.17 directly and skip the two `corepack` lines.
-
-`uv run admissible doctor [--port 8787]` prints a JSON readiness report. It checks the
-OpenAI key's presence (not validity), the configured loopback Ollama model and its digest, L1–L3
-using a built-in synthetic document, the listen port, and the signing key's permissions and
-public fingerprint. Exit codes: 0 fully ready, 2 degraded (local checks can still work),
-1 blocked. The signing key is created on the first clearance, not by the diagnostic.
-The installed CLI, MCP server and same-origin server emit local JSON lifecycle logs on stderr,
-separate from CLI results and MCP messages. Logs omit document, task, roster and model output.
-
-Open <http://127.0.0.1:5173>. Without an OpenAI key and Ollama, the two status lights in the top bar
-stay off and `/api/health` reports `degraded`. The app still runs. Choose **Watch the gate clear a
-document** for a recorded run that clears, or **Watch the gate hold a document** for a recorded run
-that admissible refuses because the task needs the identifying facts. Both runs are synthetic, and
-the screen labels them as recorded.
-
-`pnpm dev` starts the FastAPI backend at <http://127.0.0.1:8787> and the Vite frontend at
-<http://127.0.0.1:5173>, both on loopback only. To run them separately, use `pnpm dev:api` and
-`pnpm dev:web`.
-
-## Run the live loop
-
-Live runs also need an OpenAI API key and Ollama's `qwen3.5:4b`. Install
-[Ollama](https://ollama.com/download), start it, then run:
-
-```sh
-ollama pull qwen3.5:4b
-cp .env.example .env.local     # then put your real key in .env.local
-set -a; . ./.env.local; set +a
-pnpm dev
-```
-
-`.env.local` is git-ignored and is not loaded automatically, so source it before starting.
-
-| Variable | Required | Default | Purpose |
-|---|---:|---|---|
-| `OPENAI_API_KEY` | live runs | none | Authenticates the fixed GPT-5.6 attacker. |
-| `OLLAMA_BASE_URL` | no | `http://127.0.0.1:11434` | Local Ollama API. |
-| `OLLAMA_MODEL` | no | `qwen3.5:4b` | Local model that proposes edits. |
-
-### A document, end to end
-
-1. Paste an English document of at most 12,000 Unicode code points and choose **Find identifiers**.
-2. Enter the AI task you want to perform. Confirm the person to protect, their exact aliases, the
-   identifier suggestions, and any facts that must stay unchanged.
-3. Choose **Create private working copy**, then **Test on this device**. If you opted in, the
-   button instead offers **Test locally and with GPT-5.6**.
-4. Read the verdict. A hold has no tested copy to share. If the task needs an identifying fact,
-   use **Revise task and requirements** before trying again.
-5. On clearance, **Copy tested text** for the downstream AI. Expand **View and verify receipt**
-   for the signed receipt and the exact text it binds. The detailed checks are optional.
-6. To restore replacements locally, expand **Restore real values in an AI response**.
-
-## Test locally
-
-The normal suite uses fakes and committed fixtures. It needs neither Ollama nor an API key and makes
-no model calls.
-
-```sh
-pnpm build
-pnpm test
-uv run pytest
-uv run ruff check backend/src backend/tests backend/scripts hatch_build.py
-uv run mypy backend/src
-```
-
-Use the replay commands above for historical results. Fresh live evaluation needs a local model
-or a paid API.
-
-With the frontend built, start `uv run admissible serve` and run the browser checks from another terminal:
-
-```sh
-ADMISSIBLE_UI_URL=http://127.0.0.1:8787 uv run python evaluation/playwright_ui_check.py
-```
-
-The verifier uses Chrome on PATH, or Playwright Chromium (`uv run playwright install chromium`).
-
-## Scope
-
-- The browser flow supports English pasted text and one protected person at a time.
-- No protection is promised against outside records, data brokers, an attacker who already has a
-  short list of candidates, or future attackers.
-
-## License
-
-[MIT](LICENSE)
+[MIT license](LICENSE)
