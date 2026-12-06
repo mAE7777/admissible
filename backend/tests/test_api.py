@@ -191,6 +191,7 @@ def test_upload_roster_keeps_records_local_and_blocks_linkage_before_egress(monk
         assert events[-1]["calls_used"] == 0
         assert events[-1]["tiers"][2]["status"] == "pass"
         assert events[-1]["tiers"][3]["subject_rank"] == 1
+        assert events[-1]["tiers"][4]["status"] == "skipped"
 
 
 def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,7 +215,6 @@ def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyP
         result = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
         assert result["phase"] == "run_passed"
         assert result["tiers"][3]["status"] == "skipped"
-        assert events[-1]["tiers"][4]["status"] == "skipped"
 
 
 def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.MonkeyPatch) -> None:
