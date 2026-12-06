@@ -88,6 +88,15 @@ def test_package_merges_same_regular_adapter_as_rank_despite_disabled_legacy_fla
     assert config["lora_merged"] and not config["adapter"]
     assert (stage / "base/model.safetensors").read_bytes() == b"merged"
 
+    shutil.copytree(stage / "base", l3 / "base", dirs_exist_ok=True)
+    shutil.copy(stage / "config.json", l3 / "config.json")
+    repackaged = tmp_path / "cannot-merge-twice"
+    with pytest.raises(ValueError, match="already merged"):
+        package_release.merged_l3(repackaged)
+    assert loaded == [regular.parent, regular.parent]
+    assert not repackaged.exists()
+
+    (l3 / "config.json").write_text(json.dumps({"adapter": False, "top_k": 8, "epsilon": 0.01}))
     regular.unlink()
     with pytest.raises(FileNotFoundError, match="adapter/adapter_model"):
         package_release.merged_l3(tmp_path / "cannot-ship-base")

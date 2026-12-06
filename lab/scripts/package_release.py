@@ -27,9 +27,11 @@ def merged_l3(stage: Path) -> None:
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    cfg = json.loads((MODELS / "l3/config.json").read_text())
+    if cfg.get("lora_merged"):
+        raise ValueError("L3 source weights are already merged; restore the unmerged Qwen base before packaging")
     adapter = adapter_path(MODELS, RELEASE_METHOD)
     digest = adapter_sha256(adapter)
-    cfg = json.loads((MODELS / "l3/config.json").read_text())
     base = MODELS / "l3/base"
     shutil.copytree(MODELS / "l3/embedder", stage / "embedder")
     model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, local_files_only=True)
