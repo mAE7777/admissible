@@ -137,14 +137,15 @@ class LinkageAttacker:
     epsilon: float
 
     @classmethod
-    def load(cls, model_dir: Path, use_adapter: bool = True) -> LinkageAttacker:
+    def load(cls, model_dir: Path, use_adapter: bool = True, device: str = "cpu") -> LinkageAttacker:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         cfg = json.loads((model_dir / "l3" / "config.json").read_text())
         base = model_dir / "l3" / "base"
         tok = AutoTokenizer.from_pretrained(base)
-        model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.float32)
+        dtype = torch.float16 if device.startswith("cuda") else torch.float32
+        model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=dtype).to(device)
         adapter = model_dir / "l3" / "adapter"
         if use_adapter and cfg.get("adapter") and adapter.exists():
             from peft import PeftModel
@@ -159,10 +160,10 @@ class LinkageAttacker:
         import torch
 
         prompt = build_prompt(self.tokenizer, text, options)
-        ids = self.tokenizer(prompt, return_tensors="pt")
+        ids = self.tokenizer(prompt, return_tensors="pt").to(self.model.device)
         with torch.no_grad():
             logits = self.model(**ids).logits[0, -1]
-        sel = logits[letter_ids(self.tokenizer, len(options))].double()
+        sel = logits[letter_ids(self.tokenizer, len(options))].double().cpu()
         return torch.log_softmax(sel, -1).numpy()
 
     def __call__(self, text: str, roster: list[dict]) -> LinkageResult:

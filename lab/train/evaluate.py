@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from admissible_local.l2 import ClueDetector  # noqa: E402
-from train.corpus import KINDS  # noqa: E402
+from train.corpus import DOMAINS, KINDS  # noqa: E402
 from train.metrics import bootstrap, span_counts, span_prf, wilson  # noqa: E402
 
 MODELS, RUNS = Path("models"), Path("runs")
@@ -78,6 +78,35 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def overlaps(a: int, b: int, spans) -> bool:
+    return any(s[0] < b and a < s[1] for s in spans)
+
+
+def sentence_fp(rows: list[dict], preds: list[list]) -> dict:
+    """False-positive rates on sentences that hold no gold clue: boilerplate (known by construction) and all."""
+    boiler = [0, 0]
+    nonclue = [0, 0]
+    for r, pred in zip(rows, preds, strict=True):
+        known = {b.strip() for b in DOMAINS[r["domain"]]["boiler"]}
+        for a, b in sentences(r["text"]):
+            if overlaps(a, b, r["spans"]):
+                continue
+            hit = overlaps(a, b, pred)
+            nonclue[0] += hit
+            nonclue[1] += 1
+            if r["text"][a:b].strip() in known:
+                boiler[0] += hit
+                boiler[1] += 1
+    return {
+        "boilerplate_fp": boiler[0] / boiler[1],
+        "boilerplate_fp_ci": wilson(*boiler),
+        "n_boilerplate": boiler[1],
+        "nonclue_fp": nonclue[0] / nonclue[1],
+        "nonclue_fp_ci": wilson(*nonclue),
+        "n_nonclue": nonclue[1],
+    }
+
+
 def l2_metrics(detect) -> dict:
     res: dict = {}
     for split in TESTS:
@@ -92,6 +121,8 @@ def l2_metrics(detect) -> dict:
             "relaxed_f1_ci": ci_f1(gold, pred, "relaxed"),
             "exact_f1_ci": ci_f1(gold, pred, "exact"),
             "per_kind_f1_ci": {k: ci_f1(gold, pred, "relaxed", k) for k in KINDS},
+            "per_kind_exact_f1_ci": {k: ci_f1(gold, pred, "exact", k) for k in KINDS},
+            **sentence_fp(rows, pred),
         }
     real = json.loads(Path("data/real.json").read_text())
     q_hit = q_n = f_hit = f_n = 0
@@ -100,6 +131,7 @@ def l2_metrics(detect) -> dict:
         quoted = [locate(r["text"], q) for q in r["quotes"]]
         preds = detect(r["text"])
         a = b = c = d = 0
+        n_sent = len(sentences(r["text"]))
         for s0, s1 in sentences(r["text"]):
             is_q = any(q and q[0] < s1 and s0 < q[1] for q in quoted)
             flagged = any(p[0] < s1 and s0 < p[1] for p in preds)
@@ -107,7 +139,7 @@ def l2_metrics(detect) -> dict:
             b += is_q
             c += flagged and is_q
             d += flagged
-        per_doc.append((a, b, c, d))
+        per_doc.append((a, b, c, d, n_sent))
         q_hit, q_n, f_hit, f_n = q_hit + a, q_n + b, f_hit + c, f_n + d
     res["R1"] = {
         "sentence_recall": q_hit / q_n,
@@ -118,6 +150,10 @@ def l2_metrics(detect) -> dict:
         "quoted_sentences": q_n,
         "flagged_sentences": f_n,
     }
+    unquoted = sum(x[4] - x[1] for x in per_doc)
+    res["R1"]["unquoted_flag_rate"] = (f_n - f_hit) / unquoted
+    res["R1"]["unquoted_flag_rate_ci"] = wilson(f_n - f_hit, unquoted)
+    res["R1"]["unquoted_sentences"] = unquoted
     hits = n = p_hit = p_n = 0
     for r in real["R2"]:
         gold = [g for g in (locate(r["text"], c) for c in r["clues"]) if g]
@@ -193,7 +229,7 @@ def l3_row(rows: list[dict]) -> dict:
 
 def l3_metrics() -> dict:
     res: dict = {}
-    methods = ("overlap", "retrieval", "zeroshot", "lora")
+    methods = ("overlap", "docfree", "retrieval", "zeroshot", "lora")
     for split in ("val", *TESTS, "test", "real_closed", "real_pop"):
         res[split] = {}
         for m in methods:
@@ -204,7 +240,7 @@ def l3_metrics() -> dict:
                     res[split][m]["gpt56_rank"] = [r["gpt56_rank"] for r in rows]
     test = res["test"]
     base = [k == 1 for k in test["overlap"]["ranks"]]
-    for m in ("retrieval", "zeroshot", "lora"):
+    for m in ("docfree", "retrieval", "zeroshot", "lora"):
         if m in test:
             cur = [k == 1 for k in test[m]["ranks"]]
             diff = [a - b for a, b in zip(cur, base, strict=True)]
@@ -286,16 +322,46 @@ def tables(m: dict) -> str:
         lines.append(f"| {k} | " + " | ".join(cells) + " |")
     lines += [
         "",
+        "### Per kind exact match (model; F1 [95% CI])",
+        "",
+        "| kind | " + " | ".join(TESTS) + " |",
+        "|---|" + "---|" * len(TESTS),
+    ]
+    for k in KINDS:
+        cells = []
+        for split in TESTS:
+            r = m["l2"]["model"][split]
+            v = r["exact"].get(k)
+            cells.append(fmt(v["f1"], r["per_kind_exact_f1_ci"][k]) if v else "—")
+        lines.append(f"| {k} | " + " | ".join(cells) + " |")
+    lines += [
+        "",
+        "### False positives on sentences with no gold clue (% of sentences flagged; Wilson 95% CI)",
+        "",
+        "| split | detector | domain boilerplate | all clue-free sentences |",
+        "|---|---|---|---|",
+    ]
+    for split in TESTS:
+        for name in ("model", "rules"):
+            r = m["l2"][name][split]
+            lines.append(
+                f"| {split} | {name} | {fmt(r['boilerplate_fp'], r['boilerplate_fp_ci'])} (n={r['n_boilerplate']}) | "
+                f"{fmt(r['nonclue_fp'], r['nonclue_fp_ci'])} (n={r['n_nonclue']}) |"
+            )
+    lines += [
+        "",
         "### Real held-out (GPT-5.6 teacher quotes R1, benchmark clues R2)",
         "",
-        "| detector | R1 sentence recall | R1 sentence precision | R2 clue recall | R2 span precision (lower bound) |",
-        "|---|---|---|---|---|",
+        "| detector | R1 sentence recall | R1 sentence precision | R1 unquoted-sentence flag rate | R2 clue recall | "
+        "R2 span precision (lower bound) |",
+        "|---|---|---|---|---|---|",
     ]
     for name in ("model", "rules"):
         a, b = m["l2"][name]["R1"], m["l2"][name]["R2"]
         lines.append(
             f"| {name} | {fmt(a['sentence_recall'], a['sentence_recall_ci'])} ({a['quoted_sentences']} quoted) | "
             f"{fmt(a['sentence_precision'])} ({a['flagged_sentences']} flagged) | "
+            f"{fmt(a['unquoted_flag_rate'], a['unquoted_flag_rate_ci'])} (n={a['unquoted_sentences']}) | "
             f"{fmt(b['clue_recall'], b['clue_recall_ci'])} ({b['n_clues']} clues) | "
             f"{fmt(b['span_precision_lb'])} ({b['n_pred']} spans) |"
         )

@@ -82,9 +82,10 @@ def train(args) -> None:
     att = LinkageAttacker.load(MODELS, use_adapter=False)
     rows = load("train")
     rng.shuffle(rows)
-    rows = rows[: args.n]
+    rows = rows[: args.n] * args.epochs
+    cuda = args.device.startswith("cuda")
     model = get_peft_model(
-        att.model,
+        att.model.to(args.device),
         LoraConfig(
             r=16,
             lora_alpha=32,
@@ -94,6 +95,7 @@ def train(args) -> None:
         ),
     )
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
+    scaler = torch.amp.GradScaler(enabled=cuda)
     model.train()
     t0, losses = time.time(), []
     for step, r in enumerate(rows):
@@ -104,13 +106,16 @@ def train(args) -> None:
             head[-1] = subj
         rng.shuffle(head)
         options = [r["roster"][i] for i in head]
-        ids = att.tokenizer(build_prompt(att.tokenizer, r["text"], options), return_tensors="pt")
-        logits = model(**ids).logits[0, -1, letter_ids(att.tokenizer, len(options))]
-        loss = torch.nn.functional.cross_entropy(logits[None], torch.tensor([head.index(subj)])) / args.accum
-        loss.backward()
+        ids = att.tokenizer(build_prompt(att.tokenizer, r["text"], options), return_tensors="pt").to(args.device)
+        with torch.autocast("cuda", dtype=torch.float16, enabled=cuda):
+            logits = model(**ids).logits[0, -1, letter_ids(att.tokenizer, len(options))].float()
+        target = torch.tensor([head.index(subj)], device=args.device)
+        loss = torch.nn.functional.cross_entropy(logits[None], target) / args.accum
+        scaler.scale(loss).backward()
         losses.append(loss.item() * args.accum)
         if (step + 1) % args.accum == 0:
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
             opt.zero_grad()
         if step % 20 == 0:
             print(f"step {step} loss(avg20) {np.mean(losses[-20:]):.3f} {time.time() - t0:.0f}s", flush=True)
@@ -119,7 +124,9 @@ def train(args) -> None:
     Path("runs/l3_train_log.json").write_text(
         json.dumps(
             {
-                "n": len(rows),
+                "n": args.n,
+                "epochs": args.epochs,
+                "device": args.device,
                 "lr": args.lr,
                 "accum": args.accum,
                 "r": 16,
@@ -131,6 +138,13 @@ def train(args) -> None:
     )
 
 
+def docfree_scores(roster: list[dict]) -> np.ndarray:
+    """Leakage probe that never reads the document: how many field values a record shares with the rest."""
+    fields = [{(k, str(v)) for k, v in rec.items() if k not in ("id", "profile")} for rec in roster]
+    fields = [f or {("p", x.strip()) for x in rec.get("profile", "").split(";")} for f, rec in zip(fields, roster)]
+    return np.array([sum(len(f & g) for g in fields) - len(f) for f in fields], dtype=float)
+
+
 def rank(args) -> None:
     torch.set_num_threads(2)
     rows = load(args.split)
@@ -138,7 +152,7 @@ def rank(args) -> None:
         rows = rows[: args.limit]
     att = None
     if args.method in ("retrieval", "zeroshot", "lora"):
-        att = LinkageAttacker.load(MODELS, use_adapter=args.method == "lora")
+        att = LinkageAttacker.load(MODELS, use_adapter=args.method == "lora", device=args.device)
     out = Path("runs") / f"l3_{args.method}_{args.split}.jsonl"
     out.parent.mkdir(exist_ok=True)
     with out.open("w") as f:
@@ -147,6 +161,11 @@ def rank(args) -> None:
             ids = [candidate_id(c, i) for i, c in enumerate(r["roster"])]
             if args.method == "overlap":
                 s = overlap_scores(r["text"], r["roster"])
+                p = np.exp(s - s.max())
+                p /= p.sum()
+                ranked = [(ids[i], float(p[i])) for i in np.argsort(-s, kind="stable")]
+            elif args.method == "docfree":
+                s = docfree_scores(r["roster"])
                 p = np.exp(s - s.max())
                 p /= p.sum()
                 ranked = [(ids[i], float(p[i])) for i in np.argsort(-s, kind="stable")]
@@ -182,12 +201,15 @@ def main() -> None:
     t.add_argument("--n", type=int, default=600)
     t.add_argument("--lr", type=float, default=2e-4)
     t.add_argument("--accum", type=int, default=4)
+    t.add_argument("--epochs", type=int, default=1)
+    t.add_argument("--device", default="cpu")
     e = sub.add_parser("epsilon")
     e.add_argument("--adapter", action="store_true")
     r = sub.add_parser("rank")
-    r.add_argument("--method", choices=["overlap", "retrieval", "zeroshot", "lora"], required=True)
+    r.add_argument("--method", choices=["overlap", "docfree", "retrieval", "zeroshot", "lora"], required=True)
     r.add_argument("--split", required=True)
     r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--device", default="cpu")
     args = ap.parse_args()
     if args.cmd == "train":
         train(args)

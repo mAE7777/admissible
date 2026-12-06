@@ -603,7 +603,16 @@ def neighbour(rng: random.Random, base: dict, domain: str, pid: str, attrs: list
 
 def age_form(rng: random.Random, age: int, her: str) -> tuple[str, Callable[[dict], bool]]:
     decade = age // 10 * 10
-    words = {10: "teens", 20: "twenties", 30: "thirties", 40: "forties", 50: "fifties", 60: "sixties", 70: "seventies"}
+    words = {
+        10: "teens",
+        20: "twenties",
+        30: "thirties",
+        40: "forties",
+        50: "fifties",
+        60: "sixties",
+        70: "seventies",
+        80: "eighties",
+    }
     if rng.random() < 0.5:
         return rng.choice([f"{age} years old", f"aged {age}"]), lambda c: c.get("age") == age
     third = age % 10
@@ -840,12 +849,15 @@ def make_example(rng: random.Random, domain: str, family: str, idx: int) -> dict
     n = rng.choice([8, 12, 16, 24, 32])
     ids = [f"P{idx:05d}-{k:02d}" for k in range(n)]
     rng.shuffle(ids)
-    subject = new_persona(rng, domain, ids[0])
+    # Subject and near neighbours are all mutations of one unseen prototype, so the subject is not the
+    # roster's medoid and a document-free "most typical record" guess stays at chance.
+    proto = new_persona(rng, domain, "proto")
+    subject = neighbour(rng, proto, domain, ids[0], rng.sample(MUTABLE, rng.randint(1, 3)))
     n_near = rng.randint(2, max(2, n // 3))
     roster = [subject]
     for k in range(1, n):
         if k <= n_near:
-            roster.append(neighbour(rng, subject, domain, ids[k], rng.sample(MUTABLE, rng.randint(1, 3))))
+            roster.append(neighbour(rng, proto, domain, ids[k], rng.sample(MUTABLE, rng.randint(1, 3))))
         else:
             roster.append(new_persona(rng, domain, ids[k]))
     doc = make_doc(rng, subject, domain, family, roster[1:])

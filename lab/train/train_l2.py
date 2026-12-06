@@ -72,8 +72,8 @@ def predict_probs(model, tok, text: str) -> tuple[list[tuple[int, int]], np.ndar
     logits = np.zeros((n, len(LABELS)), dtype=np.float32)
     counts = np.zeros((n, 1), dtype=np.float32)
     for s, e in windows(n):
-        x = torch.tensor([[tok.cls_token_id, *ids[s:e], tok.sep_token_id]])
-        logits[s:e] += model(input_ids=x, attention_mask=torch.ones_like(x)).logits[0, 1:-1].numpy()
+        x = torch.tensor([[tok.cls_token_id, *ids[s:e], tok.sep_token_id]], device=model.device)
+        logits[s:e] += model(input_ids=x, attention_mask=torch.ones_like(x)).logits[0, 1:-1].cpu().numpy()
         counts[s:e] += 1
     logits /= np.maximum(counts, 1)
     z = np.exp(logits - logits.max(1, keepdims=True))
@@ -95,7 +95,7 @@ def export(model, tok, out: Path, threshold: float) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
     out.mkdir(parents=True, exist_ok=True)
-    model.eval()
+    model.cpu().eval()
     x = torch.tensor([[tok.cls_token_id, 100, 200, tok.sep_token_id]])
     fp32 = out / "model.fp32.onnx"
     torch.onnx.export(
@@ -136,6 +136,7 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--device", default="cpu")
     args = ap.parse_args()
     torch.manual_seed(0)
     rng = random.Random(0)
@@ -147,7 +148,7 @@ def main() -> None:
     tok = AutoTokenizer.from_pretrained(args.base)
     model = AutoModelForTokenClassification.from_pretrained(
         args.base, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I
-    )
+    ).to(args.device)
     items = featurize(tok, train)
     steps = args.epochs * ((len(items) + args.batch - 1) // args.batch)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
@@ -157,6 +158,7 @@ def main() -> None:
     for epoch in range(args.epochs):
         model.train()
         for k, (ids, mask, lab) in enumerate(batches(items, args.batch, True, rng)):
+            ids, mask, lab = ids.to(args.device), mask.to(args.device), lab.to(args.device)
             loss = model(input_ids=ids, attention_mask=mask, labels=lab).loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
