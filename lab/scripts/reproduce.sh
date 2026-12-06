@@ -17,8 +17,7 @@ uv run python train/prepare_l3.py models
 # Ablation: the shuffled-option-order adapter reported as lora-shuffled in EVAL.md.
 uv run python train/l3_run.py train --n 3600 --accum 8 --device "$DEVICE" --order shuffle
 for split in val test_family test_domain real_closed real_pop; do
-  uv run python train/l3_run.py rank --method lora --split "$split" --device "$DEVICE"
-  mv "runs/l3_lora_$split.jsonl" "runs/l3_lora-shuffled_$split.jsonl"
+  uv run python train/l3_run.py rank --method lora-shuffled --split "$split" --device "$DEVICE"
 done
 uv run python train/l3_run.py train --n 3600 --accum 8 --device "$DEVICE"
 uv run python train/l3_run.py epsilon --adapter

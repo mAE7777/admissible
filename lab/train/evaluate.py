@@ -172,9 +172,15 @@ def l2_metrics(detect) -> dict:
     return res
 
 
-def read_run(method: str, split: str) -> list[dict]:
+def read_run(method: str, split: str, expected_ids: list[str]) -> list[dict]:
     path = RUNS / f"l3_{method}_{split}.jsonl"
-    return [json.loads(line) for line in path.open()] if path.exists() else []
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing preregistered L3 rankings: {path}")
+    with path.open() as handle:
+        rows = [json.loads(line) for line in handle]
+    if not rows or [row["id"] for row in rows] != expected_ids:
+        raise ValueError(f"Missing or out-of-order preregistered L3 rows: {path}")
+    return rows
 
 
 def entropy_size(probs: list[float]) -> float:
@@ -237,24 +243,27 @@ def l3_row(rows: list[dict]) -> dict:
 def l3_metrics() -> dict:
     res: dict = {}
     methods = ("overlap", "docfree", "retrieval", "zeroshot", "lora-shuffled", "lora")
-    for split in ("val", *TESTS, "test", "real_closed", "real_pop"):
+    real_ids = [row["id"] for row in json.loads(Path("data/real.json").read_text())["R3"]]
+    runs = {}
+    for split in ("val", *TESTS, "real_closed", "real_pop"):
+        ids = real_ids if split.startswith("real") else [row["id"] for row in load(split)]
+        runs[split] = {method: read_run(method, split, ids) for method in methods}
+    runs["test"] = {method: runs["test_family"][method] + runs["test_domain"][method] for method in methods}
+    for split, rankings in runs.items():
         res[split] = {}
-        for m in methods:
-            rows = read_run(m, "test_family") + read_run(m, "test_domain") if split == "test" else read_run(m, split)
-            if rows:
-                res[split][m] = l3_row(rows)
-                if split.startswith("real"):
-                    res[split][m]["gpt56_rank"] = [r["gpt56_rank"] for r in rows]
+        for method, rows in rankings.items():
+            res[split][method] = l3_row(rows)
+            if split.startswith("real"):
+                res[split][method]["gpt56_rank"] = [r["gpt56_rank"] for r in rows]
     test = res["test"]
     base = [k == 1 for k in test["overlap"]["ranks"]]
-    for m in ("docfree", "retrieval", "zeroshot", "lora-shuffled", "lora"):
-        if m in test:
-            cur = [k == 1 for k in test[m]["ranks"]]
-            diff = [a - b for a, b in zip(cur, base, strict=True)]
-            test[m]["top1_minus_overlap"] = float(np.mean(diff))
-            test[m]["top1_minus_overlap_ci"] = bootstrap(
-                len(diff), lambda ix, d=diff: float(np.mean([d[i] for i in ix]))
-            )
+    for m in methods[1:]:
+        cur = [k == 1 for k in test[m]["ranks"]]
+        diff = [a - b for a, b in zip(cur, base, strict=True)]
+        test[m]["top1_minus_overlap"] = float(np.mean(diff))
+        test[m]["top1_minus_overlap_ci"] = bootstrap(
+            len(diff), lambda ix, d=diff: float(np.mean([d[i] for i in ix]))
+        )
     return res
 
 
@@ -428,10 +437,11 @@ def main() -> None:
     if sys.argv[1:2] == ["bench"]:
         print(json.dumps(bench(sys.argv[2])))
         return
+    l3 = l3_metrics()
     det = ClueDetector.load(MODELS)
     m = {
         "l2": {"model": l2_metrics(det), "rules": l2_metrics(rule_spans)},
-        "l3": l3_metrics(),
+        "l3": l3,
         "bench": {},
         "size_mb": {"l2": du(MODELS / "l2"), "l3": du(MODELS / "l3")},
     }

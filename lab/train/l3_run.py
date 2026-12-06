@@ -153,8 +153,8 @@ def rank(args) -> None:
     if args.limit:
         rows = rows[: args.limit]
     att = None
-    if args.method in ("retrieval", "zeroshot", "lora"):
-        att = LinkageAttacker.load(MODELS, use_adapter=args.method == "lora", device=args.device)
+    if args.method in ("retrieval", "zeroshot", "lora", "lora-shuffled"):
+        att = LinkageAttacker.load(MODELS, use_adapter=args.method.startswith("lora"), device=args.device)
     out = Path("runs") / f"l3_{args.method}_{args.split}.jsonl"
     out.parent.mkdir(exist_ok=True)
     with out.open("w") as f:
@@ -209,7 +209,9 @@ def main() -> None:
     e = sub.add_parser("epsilon")
     e.add_argument("--adapter", action="store_true")
     r = sub.add_parser("rank")
-    r.add_argument("--method", choices=["overlap", "docfree", "retrieval", "zeroshot", "lora"], required=True)
+    r.add_argument(
+        "--method", choices=["overlap", "docfree", "retrieval", "zeroshot", "lora", "lora-shuffled"], required=True,
+    )
     r.add_argument("--split", required=True)
     r.add_argument("--limit", type=int, default=0)
     r.add_argument("--device", default="cpu")
