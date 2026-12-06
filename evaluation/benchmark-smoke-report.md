@@ -1,14 +1,15 @@
-# Cloak benchmark smoke set
+# Historical benchmark smoke test
+
+This report covers the July 2026 controller, then called Cloak. It does not measure the current gate or the models-v0.2 release. See the [current model evaluation](../lab/EVAL.md).
 
 - Date: 2026-07-16
-- Status: **complete reported smoke set**
-- Headline: **raw 100% → naive redaction 60% → Cloak 33%**
+- Re-identification: **15/15 raw, 9/15 after direct redaction, and 5/15 after the gate**
 - Sample: 15 English synthetic cases; 15/15 raw-identifiable
 - Attacker: fixed cross-family GPT-5.6 adapter; returned models: gpt-5.6-sol
 - Final-condition remote calls represented: 80
 - Total execution calls, including superseded fixture revisions: 206
 
-This is a deliberately small, author-generated smoke set—not a validated benchmark, release bar, or demo blocker. The aspirational target is a near-zero final re-identification rate; the table reports the observed point gap to 0% and a 95% Wilson interval so a small sample cannot masquerade as validation.
+The authors wrote these 15 cases. This small sample does not establish an anonymity rate or a release threshold. The table reports the observed rate and a 95% Wilson interval.
 
 ## Overall result
 

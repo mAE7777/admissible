@@ -1,6 +1,6 @@
 # Repository guidance ablation
 
-Three independent submissions per arm implemented the same task: add an opt-in
+Three independent submissions per arm implemented the [same task](receipt-required.md): add an opt-in
 `--require-candidate` flag to CLI receipt verification. The first eight points
 came from a network-isolated probe; the last two came from blinded diff review
 for verifier reuse, unchanged contracts, and regression coverage of both modes.
@@ -39,8 +39,8 @@ Neither larger set improved on C. The rubric hit its ceiling, so the result
 shows that the additional text was not needed for this task under these
 conditions; it does not establish that the text never helps on other tasks.
 
-Delete `contracts.md`. Keep the full README as **human documentation**, not agent
-instructions. The following executable checks cover the previous guardrails:
+The project removed `contracts.md` and kept the README as human documentation, not agent instructions.
+The following tests cover the previous guardrails:
 
 | Guardrail | Enforcement evidence |
 |---|---|

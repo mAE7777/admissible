@@ -1,4 +1,6 @@
-# No-prose inventory
+# Historical inventory of repository guidance
+
+This ledger records the guidance audit, not the current sizes of the files.
 
 Baseline: `3d8c5e7`. Scope: repository-authored files outside `lab/`, checked
 with the tracked/untracked Git listing and a filesystem search for instruction
