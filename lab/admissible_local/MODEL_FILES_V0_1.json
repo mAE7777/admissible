@@ -1,0 +1,25 @@
+{
+  "l2": {
+    "l2/config.json": "aa3f8546bdfdac6a0c85423a53c76a0ff5b3466270c8853f5cd2cc9df1741957",
+    "l2/model.int8.onnx": "1d79cebd9c1555ddddf0c3c6a19d014cbdf8abd6577092f718a4ab71a7a39e31",
+    "l2/tokenizer.json": "5124ef2ead1a10a717703bc436de7f353da76d6340e4587719b42b1693707964",
+    "l2/train_log.json": "f1b5fad01d1dc949166bd38dc4114ae970901ad217cd5903011cc5d6d385cb66"
+  },
+  "l3": {
+    "l3/base/LICENSE": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
+    "l3/base/added_tokens.json": "58b54bbe36fc752f79a24a271ef66a0a0830054b4dfad94bde757d851968060b",
+    "l3/base/chat_template.jinja": "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f",
+    "l3/base/config.json": "363ca832b2cad25f00a856646839e9e91e798854693c94d60311c299a622d670",
+    "l3/base/generation_config.json": "20db9a065d1a2e4ed9e1158bf6bcbeb37b7fb5b739db536f62a649b54a7be16e",
+    "l3/base/merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "l3/base/model.safetensors": "1a87a345c3b7ddb8a6f35730ee82e0f53e18d7e5e9f260987e45585455f60328",
+    "l3/base/special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+    "l3/base/tokenizer.json": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "l3/base/tokenizer_config.json": "0a04a9d7d4a62b28482bdfe726c122756de85714fb64166ace92ae75b8f57614",
+    "l3/base/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "l3/config.json": "d026cb004ce3519d3ba94a6591ce77b5aabd717819c551122dae215e17db386c",
+    "l3/embedder/config.json": "cb9c1c14d9afca9e32e532a7f6adf36fbb80c2a901a5850020d9998430eeb26a",
+    "l3/embedder/model.int8.onnx": "811dfca5688e687fad95dd99b1fe59fbe0623ec849f7f3621ea558c7efc565d8",
+    "l3/embedder/tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  }
+}

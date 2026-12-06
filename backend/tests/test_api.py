@@ -8,8 +8,14 @@ from fastapi.testclient import TestClient
 
 from admissible.controller import parse_sse_payload
 from admissible.main import app, controller
-from admissible.models import AttackResult, SanitizedEnvelope
+from admissible.models import AttackResult, PatchProposal, SanitizedEnvelope
 from admissible.tiers import TierUnavailable
+
+MODEL_VERSION = "models-v0.1/sha256:" + "a" * 64
+
+
+def _fake_lab(monkeypatch: pytest.MonkeyPatch, **methods: object) -> None:
+    monkeypatch.setattr("admissible.tiers._verified_lab", lambda _tier: (SimpleNamespace(**methods), MODEL_VERSION))
 
 
 def test_health_never_exposes_secrets() -> None:
@@ -114,11 +120,11 @@ def test_confirmed_street_only_address_does_not_trigger_l0() -> None:
 def test_session_confirmation_is_atomic_and_can_replace_an_existing_email_mapping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def missing() -> None:
+    def missing(*_args: object) -> None:
         raise TierUnavailable
 
     monkeypatch.setattr("admissible.tiers._english_ner", missing)
-    monkeypatch.setattr("admissible.tiers._lab_module", missing)
+    monkeypatch.setattr("admissible.tiers._verified_lab", missing)
 
     async def unexpected_call(*_args: object) -> None:
         pytest.fail("An offline run must not call either model service.")
@@ -162,10 +168,9 @@ def test_upload_roster_keeps_records_local_and_blocks_linkage_before_egress(monk
     def rank_roster(text: str, roster: list[dict[str, str]]) -> SimpleNamespace:
         assert "Mara Voss" not in text
         assert roster[0]["profile"] == "private team detail"
-        return SimpleNamespace(ranked_ids=[roster[0]["id"]])
+        return SimpleNamespace(ranked=[(roster[0]["id"], 1.0)], anonymity_set_size=1.0, scored_by_model=1)
 
-    lab = SimpleNamespace(detect_clues=lambda _text: [], rank_roster=rank_roster)
-    monkeypatch.setattr("admissible.tiers._lab_module", lambda: lab)
+    _fake_lab(monkeypatch, detect_clues=lambda _text: [], rank_roster=rank_roster)
     with TestClient(app) as client:
         document = "Mara Voss wrote a report about the delay last month."
         session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
@@ -196,11 +201,11 @@ def test_upload_roster_keeps_records_local_and_blocks_linkage_before_egress(monk
 
 def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
     def rank_roster(_text: str, roster: list[dict[str, str]]) -> SimpleNamespace:
-        return SimpleNamespace(ranked_ids=[roster[0]["id"]])
+        return SimpleNamespace(ranked=[(roster[0]["id"], 1.0)], anonymity_set_size=1.0, scored_by_model=1)
 
-    monkeypatch.setattr("admissible.tiers._lab_module", lambda: SimpleNamespace(
+    _fake_lab(monkeypatch,
         detect_clues=lambda _text: [], rank_roster=rank_roster,
-    ))
+    )
     with TestClient(app) as client:
         created = client.post("/api/sessions", json={"text": "Mara Voss wrote a report about the delay."}).json()
         base = f"/api/sessions/{created['session_id']}"
@@ -217,14 +222,24 @@ def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyP
         assert result["tiers"][3]["status"] == "skipped"
 
 
-def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.MonkeyPatch, rewrite: bool) -> None:
     clue = "first regional director"
 
     def detect_clues(text: str) -> list[tuple[int, int, str, float]]:
-        start = text.index(clue)
-        return [(start, start + len(clue), "unique_role", 0.99)]
+        start = text.find(clue)
+        return [(start, start + len(clue), "unique_role", 0.99)] if start >= 0 else []
 
-    monkeypatch.setattr("admissible.tiers._lab_module", lambda: SimpleNamespace(detect_clues=detect_clues))
+    async def ready() -> bool:
+        return rewrite
+
+    async def propose_patch(_text: str, quote: str, **_kwargs: object) -> PatchProposal:
+        assert quote == clue
+        return PatchProposal(old_text=quote, replacement="regional manager", rationale="Remove the uniqueness.")
+
+    _fake_lab(monkeypatch, detect_clues=detect_clues)
+    monkeypatch.setattr(controller.anonymizer, "ready", ready)
+    monkeypatch.setattr(controller.anonymizer, "propose_patch", propose_patch)
     with TestClient(app) as client:
         document = f"Mara Voss served as the {clue} before writing the report."
         session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
@@ -234,9 +249,14 @@ def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.Monk
         }).status_code == 200
         run = client.post(f"{base}/runs")
         events = parse_sse_payload(run.text)
-        assert events[-1]["phase"] == "run_blocked"
-        assert events[-1]["tiers"][2]["findings"] == 1
-        assert events[-1]["tiers"][2]["status"] == "hold"
+        if rewrite:
+            assert [item["phase"] for item in events] == ["patch_accepted", "run_passed"]
+            assert events[-1]["receipt"]["claims"]["tiers"][2]["version"].endswith(MODEL_VERSION)
+            assert events[-1]["candidate"]["text"].endswith("the regional manager before writing the report.")
+        else:
+            assert events[-1]["phase"] == "run_blocked"
+            assert events[-1]["tiers"][2]["findings"] == 1
+            assert events[-1]["tiers"][2]["status"] == "hold"
 
 
 def test_requested_l4_missing_key_is_a_hold_not_a_local_clearance(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,8 +277,9 @@ def test_requested_l4_missing_key_is_a_hold_not_a_local_clearance(monkeypatch: p
         assert events[-1]["tiers"][-1]["status"] == "unavailable"
 
 
+@pytest.mark.parametrize("anonymity", [4.99, 5.0])
 def test_remote_receives_only_sanitized_text_after_a_passing_local_roster(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, anonymity: float,
 ) -> None:
     phases = []
 
@@ -269,8 +290,12 @@ def test_remote_receives_only_sanitized_text_after_a_passing_local_roster(
         return AttackResult(returned_model="gpt-5.6-sol", hypotheses=[], latency_ms=0)
 
     names = ["Owen Reed", "Willa Reed", "Dina Park", "Leah Park", "Lara Ross", "Mara Voss"]
-    lab = SimpleNamespace(detect_clues=lambda _text: [], rank_roster=lambda _text, _roster: names)
-    monkeypatch.setattr("admissible.tiers._lab_module", lambda: lab)
+    def rank_roster(_text: str, _roster: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            ranked=[(name, 1 / len(names)) for name in names], anonymity_set_size=anonymity, scored_by_model=6,
+        )
+
+    _fake_lab(monkeypatch, detect_clues=lambda _text: [], rank_roster=rank_roster)
     monkeypatch.setattr(type(controller.attacker), "ready", property(lambda _self: True))
     monkeypatch.setattr(controller.attacker, "attack", attack)
     with TestClient(app) as client:
@@ -285,9 +310,17 @@ def test_remote_receives_only_sanitized_text_after_a_passing_local_roster(
             "text": "identity,profile\n" + "\n".join(f"{name},private roster profile" for name in names),
         }).status_code == 200
         terminal = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        if anonymity < 5:
+            assert terminal["phase"] == "run_blocked"
+            assert terminal["reason"] == "local_risk"
+            assert terminal["tiers"][-2]["status"] == "hold"
+            assert terminal["tiers"][-2]["subject_rank"] == 6
+            assert not phases
+            return
         assert terminal["phase"] == "run_passed"
         assert terminal["tiers"][-2]["subject_rank"] == 6
         assert terminal["tiers"][-2]["status"] == "pass"
+        assert terminal["receipt"]["claims"]["tiers"][-2]["version"].endswith(f"/top5-k5/{MODEL_VERSION}")
         assert terminal["tiers"][-1]["status"] == "pass"
         assert phases == ["discovery", "holdout"]
 

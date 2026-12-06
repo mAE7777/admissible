@@ -143,14 +143,14 @@ class LinkageAttacker:
 
         cfg = json.loads((model_dir / "l3" / "config.json").read_text())
         base = model_dir / "l3" / "base"
-        tok = AutoTokenizer.from_pretrained(base)
+        tok = AutoTokenizer.from_pretrained(base, local_files_only=True)
         dtype = torch.float16 if device.startswith("cuda") else torch.float32
-        model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=dtype).to(device)
+        model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=dtype, local_files_only=True).to(device)
         adapter = model_dir / "l3" / "adapter"
         if use_adapter and cfg.get("adapter") and adapter.exists():
             from peft import PeftModel
 
-            model = PeftModel.from_pretrained(model, adapter).merge_and_unload()
+            model = PeftModel.from_pretrained(model, adapter, local_files_only=True).merge_and_unload()
         model.eval()
         emb_dir = model_dir / "l3" / "embedder"
         embedder = Embedder.load(emb_dir) if emb_dir.exists() else None

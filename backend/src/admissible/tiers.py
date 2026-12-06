@@ -3,8 +3,9 @@ from __future__ import annotations
 import csv
 import importlib
 import io
+import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from types import ModuleType
@@ -20,10 +21,11 @@ from admissible.sessions import Session, suggest_identifiers
 L0_VERSION = "rules-en.v1"
 L1_VERSION = "spacy-en_core_web_sm-3.8.0"
 L2_VERSION = "admissible-local-clues.v1"
-L3_VERSION = "admissible-local-linkage.v1"
+LINKAGE_TOP_K = 5
+LINKAGE_MIN_ANONYMITY = LINKAGE_TOP_K
+L3_VERSION = f"admissible-local-linkage.v2/top{LINKAGE_TOP_K}-k{LINKAGE_MIN_ANONYMITY}"
 L4_VERSION = f"{ATTACKER_MODEL}/{ATTACKER_PROMPT_VERSION}"
 MAX_ROSTER_ROWS = 1024
-LINKAGE_TOP_K = 5
 
 
 class TierUnavailable(Exception):
@@ -35,6 +37,8 @@ class LocalAssessment:
     clues: tuple[str, ...] = ()
     subject_rank: int | None = None
     roster_size: int | None = None
+    anonymity_set_size: float | None = None
+    model_version: str | None = None
 
 
 class LocalTier(Protocol):
@@ -108,13 +112,10 @@ class NERTier:
         ))
 
 
-def _lab_module() -> ModuleType:
-    for name in ("admissible_local", "lab.admissible_local"):
-        try:
-            return importlib.import_module(name)
-        except ImportError:
-            continue
-    raise TierUnavailable
+def _verified_lab(tier: str) -> tuple[ModuleType, str]:
+    lab = importlib.import_module("admissible_local")
+    integrity = importlib.import_module("admissible_local.integrity")
+    return lab, integrity.verified_model_version(tier)
 
 
 def _field(value: Any, key: str) -> Any:
@@ -128,7 +129,8 @@ class ClueTier:
     def assess(self, session: Session, candidate: SanitizedCandidate) -> LocalAssessment:
         del session
         clues = []
-        for item in _lab_module().detect_clues(candidate.text):
+        lab, version = _verified_lab("l2")
+        for item in lab.detect_clues(candidate.text):
             start, end = _field(item, "start"), _field(item, "end")
             if isinstance(item, str):
                 clue = item
@@ -146,7 +148,7 @@ class ClueTier:
             if ground_quote(candidate.text, clue).status == "missing":
                 raise TierUnavailable
             clues.append(clue)
-        return LocalAssessment(tuple(dict.fromkeys(clues)))
+        return LocalAssessment(tuple(dict.fromkeys(clues)), model_version=version)
 
 
 class LinkageTier:
@@ -163,28 +165,19 @@ class LinkageTier:
             {"id": row.identity, "identity": row.identity, "profile": row.profile}
             for row in session.roster
         ]
-        result = _lab_module().rank_roster(candidate.text, rows)
-        rankings = _field(result, "ranked_ids")
-        if rankings is None:
-            rankings = _field(result, "rankings")
-        if rankings is None:
-            rankings = result
-        if not isinstance(rankings, Sequence) or isinstance(rankings, (str, bytes)) or not rankings:
-            raise TierUnavailable
-        identities = [
-            item if isinstance(item, str) else (_field(item, "id") or _field(item, "identity"))
-            for item in rankings
-        ]
-        if any(not isinstance(name, str) for name in identities):
+        lab, version = _verified_lab("l3")
+        result = lab.rank_roster(candidate.text, rows)
+        anonymity = result.anonymity_set_size
+        if not math.isfinite(anonymity) or not 0 < anonymity <= len(rows) + 1e-6 or result.scored_by_model <= 0:
             raise TierUnavailable
         roster = {normalized_identity(row.identity) for row in session.roster}
-        ranked = [normalized_identity(name) for name in identities]
-        if len(set(ranked)) != len(ranked) or not set(ranked) <= roster:
+        ranked = [normalized_identity(name) for name, _score in result.ranked]
+        if len(ranked) != len(roster) or set(ranked) != roster:
             raise TierUnavailable
-        rank = next((index for index, name in enumerate(ranked, 1) if name in target), None)
-        if rank is None and len(ranked) < min(LINKAGE_TOP_K, len(roster)):
-            raise TierUnavailable
-        return LocalAssessment(subject_rank=rank, roster_size=len(roster))
+        rank = next(index for index, name in enumerate(ranked, 1) if name in target)
+        return LocalAssessment(
+            subject_rank=rank, roster_size=len(roster), anonymity_set_size=anonymity, model_version=version,
+        )
 
 
 @dataclass(frozen=True)
@@ -205,10 +198,12 @@ class TierRegistry:
                 continue
             hold = bool(result.clues) or (
                 result.subject_rank is not None and result.subject_rank <= LINKAGE_TOP_K
+            ) or (
+                result.anonymity_set_size is not None and result.anonymity_set_size < LINKAGE_MIN_ANONYMITY
             )
             outcomes.append(TierOutcome(
                 tier=tier.tier,
-                version=tier.version,
+                version=f"{tier.version}/{result.model_version}" if result.model_version else tier.version,
                 status="hold" if hold else "pass",
                 findings=len(result.clues),
                 subject_rank=result.subject_rank,

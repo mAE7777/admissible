@@ -88,6 +88,9 @@ def test_signing_preflight_holds_before_remote_attack(
         called = True
         raise AssertionError("Signing must be checked before attacking")
 
+    async def rewrite_readiness() -> bool:
+        pytest.fail("Signing must be checked before attempting a rewrite")
+
     if unsupported:
         def unsupported_platform() -> None:
             with monkeypatch.context() as platform:
@@ -100,6 +103,7 @@ def test_signing_preflight_holds_before_remote_attack(
     if local_hold:
         monkeypatch.setattr(ClueTier, "assess", lambda *_: LocalAssessment(("about the delay",)))
     monkeypatch.setattr(controller, "_attack", attack)
+    monkeypatch.setattr(controller.anonymizer, "ready", rewrite_readiness)
     event = _terminal(remote_consent=True)
     expected = "local_risk" if local_hold else "receipt_unavailable"
     assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", expected, None)
