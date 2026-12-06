@@ -83,7 +83,7 @@ Opting in adds that test; it does not turn the clearance into an anonymity guara
 
 If you opt in, the working copy goes to GPT-5.6 before clearance. It may still contain identifying
 clues. Admissible does not send the cleared copy to your downstream AI; you decide whether and
-where to share it. See [trust boundaries](contracts.md) before changing model or evaluation integrations.
+where to share it.
 
 ## Results so far
 
@@ -131,6 +131,8 @@ uv run python backend/scripts/offline_ladder.py --fake-l2-l3 --report evaluation
 The replay validates the fixture and recorded protocol versions, not the current controller's
 effectiveness. Omit `--fake-l2-l3` to exercise the installed local models. The offline ladder
 reports tier results on the initial working copy, not ground-truth anonymity or utility.
+
+For a separate evaluation of repository guidance, see the [documentation ablation report](evaluation/ablation/report.md).
 
 ## Try it without an API key or Ollama
 

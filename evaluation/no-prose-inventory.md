@@ -1,4 +1,4 @@
-# No-prose inventory — steps 1–2
+# No-prose inventory
 
 Baseline: `3d8c5e7`. Scope: repository-authored files outside `lab/`, checked
 with the tracked/untracked Git listing and a filesystem search for instruction
@@ -8,13 +8,13 @@ The installed skills are not part of this repository.
 
 | Audited file | Before (bytes) | After (bytes) | Disposition |
 |---|---:|---:|---|
-| `README.md` | 15,297 | 11,611 | Keep user operations and product limits; remove duplicated architecture |
-| `contracts.md` | 8,303 | 591 | Keep three policy guardrails |
+| `README.md` | 15,297 | 11,647 | Keep as human documentation, not agent instruction |
+| `contracts.md` | 8,303 | 0 | Removed after blinded ablation and guardrail verification |
 | `evaluation/benchmark-smoke-report.md` | 17,278 | 17,278 | Historical evidence, not instructions |
 | `evaluation/scenario-acceptance-report.md` | 22,515 | 22,515 | Historical evidence, not instructions |
 | `evaluation/ui-and-controller-check.md` | 3,400 | 3,400 | Historical evidence, not instructions |
-| **Total audited** | **66,793** | **55,395** | **11,398 bytes removed** |
-| **Current guidance and user documentation only** | **23,600** | **12,202** | **48.3% smaller** |
+| **Total audited** | **66,793** | **54,840** | **11,953 bytes removed** |
+| **Current guidance and user documentation only** | **23,600** | **11,647** | **50.6% smaller** |
 
 The inventory and new ablation artifacts are deliverables, not inputs to the byte
 comparison. License text, executable configs and types, runtime prompts and UI
@@ -26,6 +26,9 @@ Baseline line numbers identify removed claims. A classification does not turn
 archived observations or operator commands into standing instructions.
 
 ## `contracts.md` claim ledger
+
+The entries below record the initial audit. See the final decision and executable
+guardrail coverage in the [ablation report](ablation/report.md).
 
 | Baseline lines | Claim and class | Replacement or survivor |
 |---|---|---|
@@ -87,15 +90,18 @@ archived observations or operator commands into standing instructions.
   incomplete run, no live call, and no manual external-assistant round trip (J: evidence
   boundaries). The linked screenshot filenames now show newer renders; the note itself is dated.
 
-## Violation proof and survivors
+## Violation proof and final decision
 
 Both new API tests passed on the actual implementation. In a temporary working
 copy edit, checking the limit before normalization changed the exact-limit response
 from 200 to 422; suppressing the session-store removal left restore returning 200
 instead of 404. Both tests failed, then both source mutations were reverted.
 
-Only three domain guardrails survive in `contracts.md`: a local/no-telemetry data
-boundary, separation of synthetic evaluation from private product traffic, and
-scoped clearance with a hold rather than loss of an essential task fact. User
-documentation and historical evidence remain; no always-on instructions were created.
-No ablation was run.
+After steps 1–2, three domain guardrails remained in the 591-byte contract.
+The blinded ablation found no score or probe benefit from the larger text
+sets. Before removing the contract, we confirmed test coverage for payload-free
+logs, synthetic-only evaluation egress and scoped clearance or an explicit hold
+on a task-critical fact. The new scenario CLI regression failed when a
+temporary mutation bypassed the corpus hash gate, then passed after restoration.
+See the [scorecard and enforcement map](ablation/report.md). Human documentation
+and historical evidence remain; no always-on instructions were created.
