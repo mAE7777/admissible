@@ -20,7 +20,7 @@ class RestoreInput(RestoreRequest):
 
 class VerifyInput(StrictModel):
     receipt: dict[str, Any]
-    candidate: str | None = Field(default=None, max_length=12_000)
+    candidate: str | None = None
 
 
 def _result(payload: dict[str, Any], *, error: bool = False) -> CallToolResult:

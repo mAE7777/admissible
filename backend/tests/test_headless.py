@@ -79,6 +79,24 @@ async def test_mcp_stdio_checks_restores_and_verifies() -> None:
         assert "private document" not in bad.content[0].model_dump_json()
 
 
+async def test_mcp_verifies_its_own_release_when_surrogates_expand_text() -> None:
+    prefix = "Mara Voss wrote a report. Contact x@y.co with questions. "
+    text = prefix + ("information " * 1100)[:12_000 - len(prefix)]
+    parameters = StdioServerParameters(
+        command=sys.executable, args=["-m", "admissible.cli", "mcp"],
+        env={"ADMISSIBLE_SIGNING_KEY": os.environ["ADMISSIBLE_SIGNING_KEY"]},
+    )
+    async with stdio_client(parameters) as (read, write), ClientSession(read, write) as client:
+        await client.initialize()
+        response = await client.call_tool("check", {"text": text, "subject": "Mara Voss", "task": TASK})
+        release = response.structuredContent
+        assert release is not None and release["outcome"] == "cleared"
+        candidate = release["cleared_text"]
+        assert len(text) == 12_000 < len(candidate)
+        verified = await client.call_tool("verify", {"receipt": release["receipt"], "candidate": candidate})
+        assert not verified.isError and verified.structuredContent["valid"] is True
+
+
 def test_same_origin_requests_work_at_the_serve_address() -> None:
     origin = "http://127.0.0.1:8787"
     with TestClient(app, base_url=origin) as client:
