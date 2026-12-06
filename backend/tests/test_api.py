@@ -94,6 +94,23 @@ def test_deleted_session_cannot_restore_or_reconfirm() -> None:
         assert client.post(f"{base}/confirm", json=details).status_code == 404
 
 
+def test_confirmed_street_only_address_does_not_trigger_l0() -> None:
+    document = "Mara Voss sent the report from 123 Cedar Avenue for a quarterly review."
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": document}).json()
+        base = f"/api/sessions/{created['session_id']}"
+        address = next(item["value"] for item in created["identifier_candidates"] if item["label"] == "Address")
+        assert address == "123 Cedar Avenue"
+        confirmed = client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report", "identifiers": [address],
+        })
+        assert confirmed.status_code == 200
+        final = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        assert final["tiers"][0]["status"] == "pass"
+        assert final["phase"] == "run_passed"
+        assert address not in confirmed.json()["candidate"]["text"]
+
+
 def test_session_confirmation_is_atomic_and_can_replace_an_existing_email_mapping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
