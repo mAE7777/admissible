@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 from admissible import doctor, receipts
 from admissible.cli import main
 from admissible.controller import parse_sse_payload
-from admissible.main import app
+from admissible.main import app, controller
 from admissible.models import ReleaseReceipt
 from admissible.receipts import receipt_json, verify_receipt
 
 
-def _terminal() -> dict[str, object]:
+def _terminal(*, remote_consent: bool = False) -> dict[str, object]:
     with TestClient(app) as client:
         session = client.post("/api/sessions", json={
             "text": "Mara Voss wrote a report about the delay last month.",
@@ -25,6 +25,7 @@ def _terminal() -> dict[str, object]:
         base = f"/api/sessions/{session}"
         assert client.post(f"{base}/confirm", json={
             "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report",
+            "allow_remote": remote_consent,
         }).status_code == 200
         return parse_sse_payload(client.post(f"{base}/runs").text)[-1]
 
@@ -72,6 +73,32 @@ def test_signing_failure_holds_without_issuing_a_receipt(monkeypatch: pytest.Mon
     monkeypatch.setenv("ADMISSIBLE_SIGNING_KEY", str(tmp_path))
     event = _terminal()
     assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+def test_signing_preflight_holds_before_remote_attack(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unsupported: bool,
+) -> None:
+    called = False
+
+    async def attack(*_args: object) -> None:
+        nonlocal called
+        called = True
+        raise AssertionError("Signing must be checked before attacking")
+
+    if unsupported:
+        def unsupported_platform() -> None:
+            with monkeypatch.context() as platform:
+                platform.setattr(os, "name", "nt")
+                receipts.prepare_signing_key()
+
+        monkeypatch.setattr("admissible.controller.prepare_signing_key", unsupported_platform)
+    else:
+        monkeypatch.setenv("ADMISSIBLE_SIGNING_KEY", str(tmp_path))
+    monkeypatch.setattr(controller, "_attack", attack)
+    event = _terminal(remote_consent=True)
+    assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)
+    assert not called
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Simulates Windows mode bits on POSIX")

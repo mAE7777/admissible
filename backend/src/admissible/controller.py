@@ -36,7 +36,7 @@ from admissible.privacy import (
     sha256_text,
     tokenizable_specifics,
 )
-from admissible.receipts import ReceiptPlatformUnsupported, sign_receipt
+from admissible.receipts import ReceiptPlatformUnsupported, prepare_signing_key, sign_receipt
 from admissible.services.attacker import (
     Attacker,
     AttackerProtocolError,
@@ -144,6 +144,15 @@ class Controller:
         run_started(run_id, remote_consent=session.remote_consent)
         terminal = False
         try:
+            if self.tiers is not None:
+                try:
+                    await self._prepare_signing()
+                except SessionStateError as exc:
+                    terminal = True
+                    event = self._blocked(session, run_id, exc.reason, str(exc))
+                    run_finished(run_id, event)
+                    yield event
+                    return
             async with aclosing(self._run_policy(session, run_id)) as events:
                 async for event in events:
                     if event.phase in ("run_passed", "run_blocked"):
@@ -190,6 +199,14 @@ class Controller:
                 session.causal_base_ranks.clear()
             session.phase = SessionPhase.FINISHED if terminal else SessionPhase.READY
             session.touch()
+
+    @staticmethod
+    async def _prepare_signing() -> None:
+        try:
+            await asyncio.to_thread(prepare_signing_key)
+        except (OSError, ValueError) as exc:
+            detail = str(exc) if isinstance(exc, ReceiptPlatformUnsupported) else "Could not sign the release receipt."
+            raise SessionStateError("receipt_unavailable", detail) from None
 
     @staticmethod
     async def _sign_clearance(session: Session, event: TraceEvent) -> TraceEvent:
@@ -842,6 +859,8 @@ class Controller:
         control_text = apply_exact_patch(base_candidate.text, control_grounded, "a separate contextual detail")
         session.phase = SessionPhase.PROBING
         try:
+            if self.tiers is not None:
+                await self._prepare_signing()
             results = await asyncio.gather(
                 self._attack(session, SanitizedEnvelope(
                     candidate_text=counterfactual_text,

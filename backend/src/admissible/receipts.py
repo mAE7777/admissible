@@ -66,6 +66,12 @@ def _key(path: Path, *, create: bool) -> Ed25519PrivateKey:
     return _read_key(path)
 
 
+def prepare_signing_key() -> None:
+    if os.name != "posix":
+        raise ReceiptPlatformUnsupported
+    _key(_key_path(), create=True)
+
+
 def sign_receipt(claims: ReleaseClaims) -> ReleaseReceipt:
     signature = _key(_key_path(), create=True).sign(_canonical_model(claims))
     return ReleaseReceipt(claims=claims, signature=signature.hex())
