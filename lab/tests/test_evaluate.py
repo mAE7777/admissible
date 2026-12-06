@@ -60,7 +60,7 @@ def test_shuffled_rank_command_loads_adapter_and_writes_distinct_run(tmp_path, m
     monkeypatch.setattr(l3_run, "load", lambda _split: [row])
     adapter = write_adapter(l3_run.MODELS, "lora-shuffled")
     write_adapter(l3_run.MODELS, "lora")
-    l3_run.write_config(False, 0.05)
+    l3_run.write_config(0.05)
 
     base = SimpleNamespace(to=lambda _device: base)
     merged = SimpleNamespace(eval=lambda: None)

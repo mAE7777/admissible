@@ -20,7 +20,7 @@ for split in val test_family test_domain real_closed real_pop; do
   uv run python train/l3_run.py rank --method lora-shuffled --split "$split" --device "$DEVICE"
 done
 uv run python train/l3_run.py train --n 3600 --accum 8 --device "$DEVICE"
-uv run python train/l3_run.py epsilon --adapter
+uv run python train/l3_run.py epsilon
 for split in val test_family test_domain real_closed real_pop; do
   for method in overlap docfree retrieval zeroshot lora; do
     uv run python train/l3_run.py rank --method "$method" --split "$split" --device "$DEVICE"

@@ -3,7 +3,8 @@ from pathlib import Path
 from admissible_local.fetch import sha256
 
 
-ADAPTER_BY_METHOD = {"lora": "adapter", "lora-shuffled": "adapter-shuffled"}
+RELEASE_METHOD = "lora"
+ADAPTER_BY_METHOD = {RELEASE_METHOD: "adapter", "lora-shuffled": "adapter-shuffled"}
 
 
 def adapter_path(models: Path, method: str) -> Path:

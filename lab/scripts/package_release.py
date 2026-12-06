@@ -1,6 +1,6 @@
 """Pack models/ into release tarballs under dist/ and record their checksums for the fetch script.
 
-If the L3 config keeps the LoRA adapter, it is merged into the base weights so inference needs no peft.
+The selected L3 LoRA adapter is merged into the base weights so inference needs no peft.
     uv run python scripts/package_release.py && gh release create models-v0.1 --prerelease dist/*.tar.gz
 """
 
@@ -9,11 +9,15 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 import tarfile
 from pathlib import Path
 
 from admissible_local.fetch import ASSETS, sha256
 from admissible_local.integrity import FILE_MANIFEST
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from train.l3_artifacts import RELEASE_METHOD, adapter_path, adapter_sha256  # noqa: E402
 
 MODELS, DIST = Path("models"), Path("dist")
 
@@ -23,17 +27,19 @@ def merged_l3(stage: Path) -> None:
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    adapter = adapter_path(MODELS, RELEASE_METHOD)
+    digest = adapter_sha256(adapter)
     cfg = json.loads((MODELS / "l3/config.json").read_text())
+    base = MODELS / "l3/base"
     shutil.copytree(MODELS / "l3/embedder", stage / "embedder")
-    if cfg["adapter"]:
-        model = AutoModelForCausalLM.from_pretrained(MODELS / "l3/base", torch_dtype=torch.bfloat16)
-        model = PeftModel.from_pretrained(model, MODELS / "l3/adapter").merge_and_unload()
-        model.save_pretrained(stage / "base")
-        AutoTokenizer.from_pretrained(MODELS / "l3/base").save_pretrained(stage / "base")
-        shutil.copy(MODELS / "l3/base/LICENSE", stage / "base/LICENSE")
-    else:
-        shutil.copytree(MODELS / "l3/base", stage / "base", ignore=shutil.ignore_patterns(".cache"))
-    (stage / "config.json").write_text(json.dumps({**cfg, "adapter": False, "lora_merged": cfg["adapter"]}, indent=2))
+    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, local_files_only=True)
+    model = PeftModel.from_pretrained(model, adapter, local_files_only=True).merge_and_unload()
+    model.save_pretrained(stage / "base")
+    AutoTokenizer.from_pretrained(base, local_files_only=True).save_pretrained(stage / "base")
+    shutil.copy(base / "LICENSE", stage / "base/LICENSE")
+    (stage / "config.json").write_text(
+        json.dumps({**cfg, "adapter": False, "lora_merged": True, "adapter_sha256": digest}, indent=2)
+    )
 
 
 def main() -> None:

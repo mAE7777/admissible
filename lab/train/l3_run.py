@@ -25,7 +25,7 @@ from admissible_local.l3 import (  # noqa: E402
     overlap_scores,
     retrieval_scores,
 )
-from train.l3_artifacts import ADAPTER_BY_METHOD, adapter_path, adapter_sha256  # noqa: E402
+from train.l3_artifacts import ADAPTER_BY_METHOD, RELEASE_METHOD, adapter_path, adapter_sha256  # noqa: E402
 
 MODELS = Path("models")
 TOP_K = 8
@@ -49,7 +49,7 @@ def load(split: str) -> list[dict]:
     return [json.loads(line) for line in Path(f"data/synthetic/{split}.jsonl").open()]
 
 
-def write_config(adapter: bool, epsilon: float) -> None:
+def write_config(epsilon: float) -> None:
     (MODELS / "l3" / "config.json").write_text(
         json.dumps(
             {
@@ -57,7 +57,6 @@ def write_config(adapter: bool, epsilon: float) -> None:
                 "embedder": "BAAI/bge-small-en-v1.5",
                 "top_k": TOP_K,
                 "epsilon": epsilon,
-                "adapter": adapter,
             },
             indent=2,
         )
@@ -79,8 +78,8 @@ def train(args) -> None:
     torch.manual_seed(0)
     torch.set_num_threads(2)
     rng = random.Random(0)
-    write_config(False, 0.05)
-    att = LinkageAttacker.load(MODELS, use_adapter=False)
+    write_config(0.05)
+    att = LinkageAttacker.load(MODELS)
     rows = load("train")
     rng.shuffle(rows)
     rows = rows[: args.n] * args.epochs
@@ -121,7 +120,7 @@ def train(args) -> None:
             opt.zero_grad()
         if step % 20 == 0:
             print(f"step {step} loss(avg20) {np.mean(losses[-20:]):.3f} {time.time() - t0:.0f}s", flush=True)
-    method = "lora-shuffled" if args.order == "shuffle" else "lora"
+    method = "lora-shuffled" if args.order == "shuffle" else RELEASE_METHOD
     model.save_pretrained(adapter_path(MODELS, method), safe_serialization=True)
     Path("runs").mkdir(exist_ok=True)
     Path(f"runs/l3_{method}_train_log.json").write_text(
@@ -158,9 +157,7 @@ def rank(args) -> None:
     adapter = adapter_path(MODELS, args.method) if args.method in ADAPTER_BY_METHOD else None
     digest = adapter_sha256(adapter) if adapter is not None else None
     if args.method in ("retrieval", "zeroshot", *ADAPTER_BY_METHOD):
-        att = LinkageAttacker.load(
-            MODELS, use_adapter=adapter is not None, device=args.device, adapter_dir=adapter,
-        )
+        att = LinkageAttacker.load(MODELS, device=args.device, adapter_dir=adapter)
     out = Path("runs") / f"l3_{args.method}_{args.split}.jsonl"
     out.parent.mkdir(exist_ok=True)
     with out.open("w") as f:
@@ -213,11 +210,10 @@ def main() -> None:
     t.add_argument("--epochs", type=int, default=1)
     t.add_argument("--device", default="cpu")
     t.add_argument("--order", choices=["retrieval", "shuffle"], default="retrieval")
-    e = sub.add_parser("epsilon")
-    e.add_argument("--adapter", action="store_true")
+    sub.add_parser("epsilon")
     r = sub.add_parser("rank")
     r.add_argument(
-        "--method", choices=["overlap", "docfree", "retrieval", "zeroshot", "lora", "lora-shuffled"], required=True,
+        "--method", choices=["overlap", "docfree", "retrieval", "zeroshot", *ADAPTER_BY_METHOD], required=True,
     )
     r.add_argument("--split", required=True)
     r.add_argument("--limit", type=int, default=0)
@@ -226,9 +222,9 @@ def main() -> None:
     if args.cmd == "train":
         train(args)
     elif args.cmd == "epsilon":
-        write_config(args.adapter, 0.05)
-        eps = estimate_epsilon(LinkageAttacker.load(MODELS, use_adapter=False), load("val"))
-        write_config(args.adapter, eps)
+        write_config(0.05)
+        eps = estimate_epsilon(LinkageAttacker.load(MODELS), load("val"))
+        write_config(eps)
         print("epsilon", eps)
     else:
         rank(args)
