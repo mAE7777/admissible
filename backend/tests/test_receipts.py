@@ -74,6 +74,21 @@ def test_signing_failure_holds_without_issuing_a_receipt(monkeypatch: pytest.Mon
     assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Simulates Windows mode bits on POSIX")
+def test_non_posix_verifies_receipt_with_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = _terminal()
+    receipt = ReleaseReceipt.model_validate(event["receipt"])
+    candidate = event["candidate"]
+    assert isinstance(candidate, dict)
+    key = tmp_path / "receipt.ed25519"
+    key.chmod(0o644)
+    monkeypatch.setattr(receipts, "_key_path", lambda: key)
+    monkeypatch.setattr(os, "name", "nt")
+    assert verify_receipt(receipt_json(receipt), candidate["text"].encode("utf-8")) == receipt
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permission bits")
 @pytest.mark.parametrize("mode", [0o640, 0o604])
 def test_signing_holds_if_private_key_permissions_are_insecure(tmp_path: Path, mode: int) -> None:
