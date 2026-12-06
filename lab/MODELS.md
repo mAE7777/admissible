@@ -19,7 +19,7 @@ rank_roster(text, roster)   # -> LinkageResult(ranked=[(id, p)], anonymity_set_s
 | Base | `microsoft/deberta-v3-xsmall` (22M backbone + 98M embeddings), token classification with BIO tags over the 9 kinds |
 | Training | 3,600 synthetic documents, 3 epochs, AdamW lr 5e-5, batch 8, trained on a T4 (277 s). The checkpoint and the 0.3 threshold were picked on `val` |
 | Held-out result | Relaxed F1 92.6 (unseen family) and 93.3 (unseen domains). Exact F1 66.4 and 85.4. Flags 0.2–1.4% of boilerplate sentences |
-| CPU cost | p50 26 ms, p95 32 ms, 321 MB peak RSS |
+| CPU cost | p50 26 ms, p95 32 ms, 315 MB peak RSS |
 | Runtime | Dynamic int8 ONNX, 256-token windows with overlap, BIO decoding to code-point spans, score = mean tag probability |
 | Output | Spans for the parts of the text that single the person out. Names, emails and phones are not tagged: the substitution stage already handles them |
 
@@ -50,8 +50,8 @@ and the ten benchmark-smoke clue lists.
 | Stage 2 | `Qwen/Qwen2.5-0.5B-Instruct` scores the top 8 in one forward pass: the option-letter logits A–H after a chat prompt, softmaxed. The rest of the roster shares ε = 0.01 of mass, in retrieval order. ε is the miss rate of stage 1 on `val` |
 | Anonymity set | exp(entropy) of the final distribution, an effective count of plausible candidates |
 | Adapter | LoRA r16/α32 on q,k,v,o projections, merged into the released weights. Candidates stay in retrieval order during training. CUDA fp16 autocast on a T4: 3,600 training rosters, 1 epoch, lr 2e-4, gradient accumulation 8, 20 min. Kept because it beat zero-shot on `val` (77.1% vs 65.4% top-1) |
-| Held-out result | Test top-1 81.5% vs 71.5% for attribute overlap (+10.0 pp [5.2, 14.2]), top-5 98.2%, ECE 0.027 |
-| CPU cost | p50 1.69 s and p95 1.85 s per roster, 3.8 GB peak RSS |
+| Held-out result | Test top-1 80.5% vs 74.0% for attribute overlap (+6.5 pp [1.8, 11.0]), top-5 98.0%, ECE 0.034 |
+| CPU cost | p50 1.72 s and p95 1.87 s per roster, 3.7 GB peak RSS |
 
 **Data.** Each synthetic roster holds 8–32 records:
 - **Subject and near neighbours:** all are mutations of one unseen prototype, each differing on 1–3 attributes.
@@ -65,7 +65,7 @@ document. The real check (R3) uses the five scenario rosters, both the closed-wo
 **Limits.**
 - Synthetic rosters reward literal attribute matches, which is where the overlap baseline is strong.
 - Without the adapter, the LM is worse than overlap. Training with shuffled option order collapsed to chance.
-- The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 23rd.
+- The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 12th.
 - Profile-style rosters (30%) show the event as year-month only. The true anonymity set can still exclude a neighbour whose event falls on a different day of the same month, so the 'top-1 inside the true anonymity set' metric is slightly strict for those rosters.
 - Real rosters are tiny: 5 scenarios.
 - CPU latency is seconds per roster: `rank_roster` is a batch audit tool, not an interactive one.
