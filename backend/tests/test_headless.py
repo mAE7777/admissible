@@ -97,6 +97,21 @@ async def test_mcp_verifies_its_own_release_when_surrogates_expand_text() -> Non
         assert not verified.isError and verified.structuredContent["valid"] is True
 
 
+def test_cli_document_limit_is_applied_after_normalization(tmp_path: Path) -> None:
+    prefix = "Mara Voss wrote a report at the café.\n"
+    pad = ("The report describes a delay in the project and how the team resolved it. " * 200)[:12_000 - len(prefix)]
+    text = prefix.replace("é", "e\u0301").replace("\n", "\r\n") + pad
+    path = tmp_path / "document.txt"
+    path.write_bytes(text.encode())
+    command = [sys.executable, "-m", "admissible.cli", "check", str(path), "--subject", "Mara Voss", "--task", TASK]
+    accepted = subprocess.run(command, capture_output=True, text=True, check=False, timeout=20)  # noqa: S603
+    assert accepted.returncode == 0, accepted.stdout
+    path.write_bytes((text + "x").encode())
+    rejected = subprocess.run(command, capture_output=True, text=True, check=False, timeout=20)  # noqa: S603
+    assert rejected.returncode == 1
+    assert json.loads(rejected.stdout)["reason"] == "invalid_request"
+
+
 def test_same_origin_requests_work_at_the_serve_address() -> None:
     origin = "http://127.0.0.1:8787"
     with TestClient(app, base_url=origin) as client:

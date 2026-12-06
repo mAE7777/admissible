@@ -22,7 +22,7 @@ from admissible.tiers import TierRegistry, parse_roster
 
 
 class CheckInput(StrictModel):
-    text: str = Field(max_length=12_000)
+    text: str
     subject: str = Field(max_length=200)
     task: str = Field(max_length=2000)
     roster: RosterUpload | None = None
