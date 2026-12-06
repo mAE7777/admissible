@@ -8,6 +8,7 @@ dependencies = [
   "fastapi>=0.138,<0.139",
   "httpx>=0.28,<0.29",
   "lingua-language-detector>=2.1,<3",
+  "mcp>=1.27,<2",
   "openai>=2.30,<3",
   "presidio-analyzer>=2.2.363,<3",
   "pydantic>=2.12,<3",
@@ -31,15 +32,36 @@ requires = ["hatchling>=1.28"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/admissible"]
+packages = ["backend/src/admissible"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"evaluation/benchmark-smoke-cases.json" = "admissible/benchmark-smoke-cases.json"
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/backend/src",
+  "/evaluation/benchmark-smoke-cases.json",
+  "/frontend/index.html",
+  "/frontend/package.json",
+  "/frontend/src",
+  "/frontend/tsconfig*.json",
+  "/frontend/vite.config.ts",
+  "/hatch_build.py",
+  "/package.json",
+  "/pnpm-lock.yaml",
+  "/pnpm-workspace.yaml",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
+testpaths = ["backend/tests"]
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+src = ["backend", "backend/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S"]

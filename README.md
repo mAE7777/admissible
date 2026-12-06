@@ -37,7 +37,7 @@ A live clearance includes a signed release receipt in the terminal API event. Sa
 `receipt` object as JSON and run:
 
 ```sh
-uv run --project backend admissible verify receipt.json --candidate cleared.txt
+uv run admissible verify receipt.json --candidate cleared.txt
 ```
 
 The signature binds the exact UTF-8 candidate hash, policy version, tier outcomes and versions,
@@ -47,6 +47,39 @@ key, not a key supplied in the receipt. Keep the key private and retain it to ve
 receipts. It is created on the first clearance at
 `${XDG_STATE_HOME:-$HOME/.local/state}/admissible/receipt.ed25519` unless `ADMISSIBLE_SIGNING_KEY`
 sets a different path.
+
+## Run from a checkout or wheel
+
+With Node.js and pnpm on PATH, build and launch the packaged app from the repository root:
+
+```sh
+uvx --from . admissible serve
+```
+
+Open <http://127.0.0.1:8787>. The UI and API share that origin. A prebuilt wheel includes the
+UI and does not need Node.js or pnpm at runtime:
+`uvx --from ./dist/admissible-0.1.0-py3-none-any.whl admissible serve`.
+
+For scripts and agents:
+
+```sh
+uvx --from . admissible check document.txt --subject "Mara Voss" --task "Summarize the report"
+uvx --from . admissible mcp
+```
+
+`check` prints JSON. Exit **0** includes `cleared_text` and `receipt`; **2** means hold and
+includes a machine-readable `reason` but no text; **1** means an input or execution error.
+The subject must match a local name suggestion exactly. The CLI and MCP confirm suggested
+non-person identifiers automatically. Use `--roster people.csv` or `--roster people.json` to
+require a local linkage check. Only `--allow-remote` authorizes GPT-5.6.
+
+Configure a local MCP client to launch the command above with the checkout as its working
+directory, or point `--from` to the installed wheel. Tools are `check(text, subject, task,
+roster?, allow_remote?)`, `restore(session_id, text)`, and `verify(receipt, candidate?)`.
+The optional roster is an object with `format` and `text`. A cleared check returns a
+`session_id` for restore in the same MCP process. Vaults expire after inactivity and are not
+persisted. Use a local client that does not send raw tool arguments or restored output to a
+cloud model; the stdio server cannot control what its client shares.
 
 ## Local code decides every change
 
@@ -128,7 +161,7 @@ cd admissible
 corepack enable
 corepack prepare pnpm@10.17.0 --activate
 pnpm install --frozen-lockfile
-uv sync --project backend --frozen --all-groups
+uv sync --frozen --all-groups
 pnpm dev
 ```
 
@@ -183,13 +216,13 @@ no model calls.
 ```sh
 pnpm build
 pnpm test
-uv run --project backend pytest
-uv run --project backend ruff check backend/src backend/tests backend/scripts
-uv run --project backend mypy backend/src
+uv run pytest
+uv run ruff check backend/src backend/tests backend/scripts hatch_build.py
+uv run mypy backend/src
 ```
 
-GitHub Actions runs the frontend build, the frontend tests, and the backend tests on every push and
-pull request. The live soak, preflight, benchmark, and scenario scripts are not CI jobs, because they
+GitHub Actions builds the frontend and wheel and runs tests, Ruff, mypy, and schema drift checks.
+The live soak, preflight, benchmark, and scenario scripts are not CI jobs, because they
 need a local model or a paid API.
 
 ## Models

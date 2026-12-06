@@ -25,16 +25,18 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Install backend dependencies
-        run: uv sync --project backend --frozen --all-groups
+        run: uv sync --frozen --all-groups
       - name: Build frontend
         run: pnpm build
       - name: Test frontend
         run: pnpm test
       - name: Test backend
-        run: uv run --project backend pytest
+        run: uv run pytest
       - name: Lint backend
-        run: uv run --project backend ruff check backend/src backend/tests backend/scripts
+        run: uv run ruff check backend/src backend/tests backend/scripts hatch_build.py
       - name: Typecheck backend
-        run: uv run --project backend mypy backend/src
+        run: uv run mypy backend/src
       - name: Verify frontend type generation
-        run: uv run --project backend python backend/scripts/generate_types.py --check
+        run: uv run python backend/scripts/generate_types.py --check
+      - name: Build release wheel
+        run: uv build --wheel

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from admissible.benchmark import BenchmarkCondition, benchmark_candidate, case_by_id
-from admissible.controller import Controller, validate_attack_result
+from admissible.controller import validate_attack_result
 from admissible.demo import recorded_demo
 from admissible.models import (
     BenchmarkAttackRequest,
@@ -32,7 +32,7 @@ from admissible.models import (
 from admissible.services.attacker import OpenAIAttacker
 from admissible.services.ollama import OllamaAnonymizer
 from admissible.sessions import Session, SessionStateError, SessionStore
-from admissible.tiers import TierRegistry, parse_roster
+from admissible.workflow import create_controller, set_roster
 
 app = FastAPI(
     title="Admissible local controller",
@@ -57,7 +57,8 @@ async def enforce_origin_and_headers(request: Request, call_next):  # type: igno
     is what guards those, and blocking them would break local tooling for no security gain.
     """
     origin = request.headers.get("origin")
-    if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None and origin not in ALLOWED_ORIGINS:
+    allowed = (*ALLOWED_ORIGINS, f"{request.url.scheme}://{request.url.netloc}")
+    if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None and origin not in allowed:
         return JSONResponse(status_code=403, content={"detail": "Cross-origin request rejected."})
     response = await call_next(request)
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -80,7 +81,7 @@ app.add_middleware(
 store = SessionStore()
 attacker = OpenAIAttacker()
 anonymizer = OllamaAnonymizer()
-controller = Controller(attacker=attacker, anonymizer=anonymizer, tiers=TierRegistry())
+controller = create_controller(attacker, anonymizer)
 
 
 def _error(status_code: int, reason: ReasonCode, detail: str) -> HTTPException:
@@ -165,13 +166,11 @@ async def run_session(session_id: str) -> StreamingResponse:
 async def put_roster(session_id: str, request: RosterUpload) -> RosterStatus:
     session = _session(session_id)
     try:
-        session.require_ready()
-        session.roster = parse_roster(request)
+        return RosterStatus(count=set_roster(session, request))
     except SessionStateError as exc:
         raise _error(409, exc.reason, str(exc)) from exc
     except ValueError as exc:
         raise _error(422, "invalid_request", str(exc)) from exc
-    return RosterStatus(count=len(session.roster))
 
 
 @app.post("/api/sessions/{session_id}/runs/{run_id}/causal", response_model=CausalResult)
@@ -193,12 +192,9 @@ async def causal_test(session_id: str, run_id: str, request: CausalRequest) -> C
 async def restore(session_id: str, request: RestoreRequest) -> RestoreResult:
     session = _session(session_id)
     try:
-        session.require_idle()
+        return session.restore(request.text)
     except SessionStateError as exc:
         raise _error(409, exc.reason, str(exc)) from exc
-    if session.candidate is None:
-        raise _error(409, "not_confirmed", "Confirm a document before restoring surrogates.")
-    return session.vault.restore(request.text)
 
 
 @app.delete("/api/sessions/{session_id}", status_code=204)

@@ -12,6 +12,7 @@ from admissible.models import (
     IdentifierCandidate,
     ProtectedSubject,
     ReasonCode,
+    RestoreResult,
     RosterEntry,
     SanitizedCandidate,
     SessionCreateResponse,
@@ -183,6 +184,12 @@ class Session:
 
     def touch(self) -> None:
         self.updated_at = time.monotonic()
+
+    def restore(self, text: str) -> RestoreResult:
+        self.require_idle()
+        if self.candidate is None:
+            raise SessionStateError("not_confirmed", "Confirm a document before restoring surrogates.")
+        return self.vault.restore(text)
 
 
 class SessionStore:
