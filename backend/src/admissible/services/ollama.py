@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -92,12 +93,23 @@ class OllamaAnonymizer:
         timeout_seconds: float = 40.0,
     ) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434").rstrip("/")
+        endpoint = urlsplit(self.base_url)
+        self.is_loopback = (
+            endpoint.scheme == "http"
+            and endpoint.hostname in {"127.0.0.1", "::1", "localhost"}
+            and endpoint.username is None
+            and endpoint.password is None
+            and not endpoint.query
+            and not endpoint.fragment
+        )
         self.model = model or os.getenv("OLLAMA_MODEL") or "qwen3.5:4b"
         self.timeout_seconds = timeout_seconds
 
     async def ready(self) -> bool:
+        if not self.is_loopback:
+            return False
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 response = await client.get(f"{self.base_url}/api/tags")
                 response.raise_for_status()
                 names = {item["name"] for item in response.json().get("models", [])}
@@ -113,6 +125,8 @@ class OllamaAnonymizer:
         task: str = "",
         protected_facts: list[str] | None = None,
     ) -> PatchProposal:
+        if not self.is_loopback:
+            raise RuntimeError("The anonymizer must use a loopback Ollama endpoint.")
         del candidate  # The model receives only the grounded clue, never a rewriteable document.
         feedback = ""
         last_reason = "no valid response"
@@ -134,7 +148,7 @@ class OllamaAnonymizer:
             if sentence_clue
             else "Return only a short phrase that can replace EXACT_CLUE."
         )
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds, trust_env=False) as client:
             for _attempt in range(2):
                 prompt = (
                     f"{shape_instruction} Make a surgical privacy edit to ORIGINAL_CLUE while preserving the "
@@ -215,8 +229,7 @@ class OllamaAnonymizer:
                         rationale=rationale,
                     )
                 except httpx.HTTPStatusError as exc:
-                    detail = exc.response.text[:500]
-                    raise RuntimeError(f"Local anonymizer returned HTTP {exc.response.status_code}: {detail}") from exc
+                    raise RuntimeError(f"Local anonymizer returned HTTP {exc.response.status_code}.") from exc
                 except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
                     raise RuntimeError(f"Local anonymizer failed: {type(exc).__name__}") from exc
         raise RuntimeError(f"Local anonymizer could not produce a bounded replacement in two attempts: {last_reason}.")

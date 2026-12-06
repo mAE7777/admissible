@@ -174,7 +174,7 @@ class AcceptanceRemote:
         if not key:
             raise RuntimeError("Set OPENAI_API_KEY or place it in ignored .env.local before live scenario acceptance.")
         self.budget = budget
-        self.client = AsyncOpenAI(api_key=key, timeout=120.0)
+        self.client = AsyncOpenAI(api_key=key, timeout=120.0, max_retries=0)
 
     async def close(self) -> None:
         await self.client.close()
@@ -833,6 +833,7 @@ def confirmed_scenario_session(case: AcceptanceCase) -> Any:
             identifiers=case.direct_identifiers,
             pins=case.utility_pins,
             task=case.task,
+            allow_remote=True,
         ),
     )
     session = store.get(created.session_id)

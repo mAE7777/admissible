@@ -19,6 +19,7 @@ function event(overrides: Partial<TraceEvent>): TraceEvent {
     patch: null,
     utility: null,
     conflicting_facts: [],
+    reason: null,
     calls_used: 3,
     timestamp: "2026-07-17T00:00:00Z",
     ...overrides,

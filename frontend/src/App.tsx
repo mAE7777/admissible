@@ -34,6 +34,7 @@ function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [task, setTask] = useState("");
   const [pins, setPins] = useState("");
+  const [allowRemote, setAllowRemote] = useState(false);
   const [candidate, setCandidate] = useState<SanitizedCandidate | null>(null);
   const [events, setEvents] = useState<TraceEvent[]>([]);
   const [mode, setMode] = useState<"live" | "recorded">("live");
@@ -109,6 +110,7 @@ function App() {
           .filter((item) => selectedIds.has(item.candidate_id))
           .map((item) => item.value),
         task: task.trim(),
+        allow_remote: allowRemote,
         pins: pins
           .split("\n")
           .map((value) => value.trim())
@@ -124,7 +126,7 @@ function App() {
   }
 
   async function startAttack() {
-    if (!session || !health?.attacker_ready) return;
+    if (!session || !health?.attacker_ready || !allowRemote) return;
     setMode("live");
     setStage("running");
     setEvents([]);
@@ -134,11 +136,10 @@ function App() {
       await streamRun(session.session_id, (event) => {
         setEvents((current) => [...current, event]);
         if (event.candidate) setCandidate(event.candidate);
-        if (event.phase === "run_passed" || event.phase === "run_blocked") {
-          setStage("finished");
-        }
       });
+      setStage("finished");
     } catch (cause) {
+      setEvents((current) => current.filter((event) => event.phase !== "run_passed"));
       setError(message(cause));
       setStage("finished");
     }
@@ -194,7 +195,12 @@ function App() {
   }
 
   async function reset() {
-    if (session) await api.destroy(session.session_id);
+    try {
+      if (session) await api.destroy(session.session_id);
+    } catch (cause) {
+      setError(message(cause));
+      return;
+    }
     setStage("paste");
     setDraftText("");
     setSession(null);
@@ -204,6 +210,7 @@ function App() {
     setRestoreInput("");
     setRestoreResult(null);
     setMode("live");
+    setAllowRemote(false);
   }
 
   return (
@@ -328,6 +335,14 @@ function App() {
                     .map((item) => item.value),
                 ]}
               />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allowRemote}
+                  onChange={(event) => setAllowRemote(event.target.checked)}
+                />
+                Allow GPT-5.6 to test the working copy. It may still contain identifying clues.
+              </label>
               <button className="primary-button" disabled={!subject.trim() || !task.trim() || busy} onClick={confirmDocument}>
                 {busy ? "Creating working copy…" : "Create private working copy"}
               </button>
@@ -350,7 +365,7 @@ function App() {
                   </p>
                   <button
                     className="primary-button"
-                    disabled={!health?.attacker_ready}
+                    disabled={!health?.attacker_ready || !allowRemote}
                     onClick={startAttack}
                   >
                     Test who GPT-5.6 can identify
@@ -358,6 +373,7 @@ function App() {
                   {!health?.attacker_ready && (
                     <p className="blocked-note">OPENAI_API_KEY is missing. Live verification stays blocked; no fallback model will run.</p>
                   )}
+                  {!allowRemote && <p className="blocked-note">Remote testing was not approved for this copy.</p>}
                 </div>
               )}
               {hasPassed && (

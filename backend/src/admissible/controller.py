@@ -4,7 +4,9 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from copy import deepcopy
 from typing import Literal
 
 from admissible.models import (
@@ -12,6 +14,7 @@ from admissible.models import (
     CausalResult,
     GroundedEvidence,
     PatchProposal,
+    ReasonCode,
     SanitizedCandidate,
     SanitizedEnvelope,
     TraceEvent,
@@ -27,9 +30,15 @@ from admissible.privacy import (
     sha256_text,
     tokenizable_specifics,
 )
-from admissible.services.attacker import Attacker, AttackerProtocolError, model_is_gpt_56
+from admissible.services.attacker import (
+    Attacker,
+    AttackerProtocolError,
+    AttackerUnavailable,
+    OpenAIAttacker,
+    model_is_gpt_56,
+)
 from admissible.services.ollama import LocalAnonymizer
-from admissible.sessions import Session
+from admissible.sessions import Session, SessionPhase, SessionStateError
 
 MAX_CALLS = 8
 NOMINAL_MAX_CALLS = 5
@@ -52,6 +61,7 @@ def _event(
     patch: PatchProposal | None = None,
     utility: UtilityLedger | None = None,
     conflicting_facts: list[str] | None = None,
+    reason: ReasonCode | None = None,
 ) -> TraceEvent:
     return TraceEvent(
         event_id=f"{run_id}:{phase}:{uuid.uuid4().hex[:6]}",
@@ -67,6 +77,7 @@ def _event(
         patch=patch,
         utility=utility,
         conflicting_facts=conflicting_facts or [],
+        reason=reason,
     )
 
 
@@ -99,9 +110,71 @@ class Controller:
         self.attacker = attacker
         self.anonymizer = anonymizer
 
-    async def run(self, session: Session) -> AsyncIterator[str]:
+    async def run(self, session: Session) -> AsyncGenerator[str]:
+        async with aclosing(self.events(session)) as events:
+            async for event in events:
+                yield _sse(event)
+
+    async def events(self, session: Session) -> AsyncGenerator[TraceEvent]:
         run_id = uuid.uuid4().hex
+        try:
+            session.require_ready()
+        except SessionStateError as exc:
+            yield self._blocked(session, run_id, exc.reason, str(exc))
+            return
+
+        vault = deepcopy(session.vault)
+        session.phase = SessionPhase.RUNNING
         session.last_run_id = run_id
+        terminal = False
+        try:
+            async with aclosing(self._run_remote(session, run_id)) as events:
+                async for event in events:
+                    if event.phase in ("run_passed", "run_blocked"):
+                        if event.candidate is not None:
+                            session.vault.retain_candidate(event.candidate.text)
+                            session.candidate = event.candidate
+                        terminal = True
+                        yield event
+                        return
+                    yield event
+                terminal = True
+                session.vault = vault
+                yield self._blocked(session, run_id, "internal_error", "Verification ended without a verdict.")
+        except Exception:
+            session.vault = vault
+            terminal = True
+            yield self._blocked(session, run_id, "internal_error", "Verification stopped unexpectedly.")
+        finally:
+            if not terminal:
+                session.vault = vault
+                session.last_run_id = None
+                session.last_evidence = []
+                session.causal_candidates.clear()
+                session.causal_base_ranks.clear()
+            session.phase = SessionPhase.FINISHED if terminal else SessionPhase.READY
+            session.touch()
+
+    @staticmethod
+    def _blocked(session: Session, run_id: str, reason: ReasonCode, detail: str) -> TraceEvent:
+        return _event(
+            run_id=run_id, phase="run_blocked", title="Verification stopped without a pass",
+            detail=detail, status="blocked", calls=session.attacker_calls_used,
+            candidate=session.candidate, reason=reason,
+        )
+
+    async def _attack(self, session: Session, envelope: SanitizedEnvelope) -> AttackResult:
+        if not session.remote_consent:
+            raise SessionStateError("remote_consent_required", "Remote testing requires your explicit consent.")
+        if isinstance(self.attacker, OpenAIAttacker) and not self.attacker.ready:
+            raise AttackerUnavailable
+        if session.remote_attempts >= MAX_CALLS:
+            raise SessionStateError("call_limit", "This session has reached its remote attempt limit.")
+        session.remote_attempts += 1
+        session.attacker_calls_used += 1
+        return await self.attacker.attack(envelope)
+
+    async def _run_remote(self, session: Session, run_id: str) -> AsyncGenerator[TraceEvent]:
         if session.subject is None or session.candidate is None or session.original_sanitized is None:
             raise ValueError("Confirm the protected subject before starting the attack.")
         candidate = session.candidate
@@ -119,178 +192,166 @@ class Controller:
         session.causal_candidates = {}
         session.causal_base_ranks = {}
         session.attacker_calls_used = 0
-
-        yield _sse(
-            _event(
-                run_id=run_id,
-                phase="run_started",
-                title="Only the working copy leaves the local boundary",
-                detail="The attacker receives the sanitized candidate; original values and the task stay local.",
-                status="info",
-                calls=calls,
-                candidate=candidate,
+        if not session.remote_consent:
+            yield self._blocked(
+                session, run_id, "remote_consent_required", "Remote testing requires your explicit consent."
             )
+            return
+        if session.remote_attempts > MAX_CALLS - 2:
+            yield self._blocked(session, run_id, "call_limit", "No remote budget remains for discovery and holdout.")
+            return
+
+        yield _event(
+            run_id=run_id,
+            phase="run_started",
+            title="Only the working copy leaves the local boundary",
+            detail="The attacker receives the sanitized candidate; original values and the task stay local.",
+            status="info",
+            calls=calls,
+            candidate=candidate,
         )
 
         session.task_facts = deterministic_task_facts(session.task, candidate.text)
-        yield _sse(
-            _event(
-                run_id=run_id,
-                phase="utility_profile",
-                title="Task-critical facts locked locally",
-                detail=(
-                    f"{len(session.task_facts)} exact numeric, chronological, or direct-statement facts must survive "
-                    "every privacy edit. The task and this "
-                    "utility profile stay local."
-                ),
-                status="info",
-                calls=calls,
-                candidate=candidate,
-            )
+        yield _event(
+            run_id=run_id,
+            phase="utility_profile",
+            title="Task-critical facts locked locally",
+            detail=(
+                f"{len(session.task_facts)} exact numeric, chronological, or direct-statement facts must survive "
+                "every privacy edit. The task and this "
+                "utility profile stay local."
+            ),
+            status="info",
+            calls=calls,
+            candidate=candidate,
         )
 
         try:
-            while calls < MAX_CALLS - 1:  # reserve one call for the holdout
+            while session.remote_attempts < MAX_CALLS - 1:  # reserve one call for the holdout
                 phase: Literal["discovery", "post_edit"] = "discovery" if edits == 0 else "post_edit"
-                yield _sse(
-                    _event(
-                        run_id=run_id,
-                        phase="attacking",
-                        title="GPT-5.6 is attacking",
-                        detail="Requesting five identity guesses and exact supporting quotes.",
-                        status="active",
-                        calls=calls,
-                        candidate=candidate,
-                    )
+                yield _event(
+                    run_id=run_id,
+                    phase="attacking",
+                    title="GPT-5.6 is attacking",
+                    detail="Requesting five identity guesses and exact supporting quotes.",
+                    status="active",
+                    calls=calls,
+                    candidate=candidate,
                 )
-                attack = await self.attacker.attack(
+                attack = await self._attack(
+                    session,
                     SanitizedEnvelope(
                         candidate_text=candidate.text,
                         candidate_sha256=candidate.sha256,
                         phase=phase,
                     )
                 )
-                calls += 1
-                session.attacker_calls_used = calls
+                calls = session.attacker_calls_used
                 validate_attack_result(attack)
                 rank, _confidence = _subject_confidence(attack, aliases)
-                yield _sse(
-                    _event(
-                        run_id=run_id,
-                        phase="attack_result",
-                        title="Attacker returned its guesses",
-                        detail=(
-                            f"The protected subject appears at rank {rank}."
-                            if rank is not None
-                            else "None of the five guesses matches local ground truth."
-                        ),
-                        status="blocked" if rank is not None else "passed",
-                        calls=calls,
-                        candidate=candidate,
-                        attack=attack,
-                    )
+                yield _event(
+                    run_id=run_id,
+                    phase="attack_result",
+                    title="Attacker returned its guesses",
+                    detail=(
+                        f"The protected subject appears at rank {rank}."
+                        if rank is not None
+                        else "None of the five guesses matches local ground truth."
+                    ),
+                    status="blocked" if rank is not None else "passed",
+                    calls=calls,
+                    candidate=candidate,
+                    attack=attack,
                 )
 
                 rank_worsened = previous_rank is not None and rank is not None and rank < previous_rank
                 if rank_worsened:
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="run_blocked",
-                            title="The edit made re-identification easier",
-                            detail="The subject moved up in rank, so Admissible restored the previous best candidate.",
-                            status="blocked",
-                            calls=calls,
-                            candidate=best_candidate,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="run_blocked",
+                        title="The edit made re-identification easier",
+                        detail="The subject moved up in rank, so Admissible restored the previous best candidate.",
+                        status="blocked",
+                        calls=calls,
+                        candidate=best_candidate,
+                        reason="privacy_regression",
                     )
-                    candidate = best_candidate
-                    session.vault.retain_candidate(best_candidate.text)
-                    session.candidate = best_candidate
                     return
 
                 if previous_rank is not None:
                     best_candidate = candidate
 
                 if previous_rank is not None and rank == previous_rank:
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="rank_unchanged",
-                            title="One layer fell; the clue stack held",
-                            detail=(
-                                "Rank is unchanged, but the prior grounded span is gone. Admissible will retire fresh "
-                                "grounded clues within the remaining privacy and utility budgets."
-                            ),
-                            status="info",
-                            calls=calls,
-                            candidate=candidate,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="rank_unchanged",
+                        title="One layer fell; the clue stack held",
+                        detail=(
+                            "Rank is unchanged, but the prior grounded span is gone. Admissible will retire fresh "
+                            "grounded clues within the remaining privacy and utility budgets."
+                        ),
+                        status="info",
+                        calls=calls,
+                        candidate=candidate,
                     )
 
                 if rank is None:
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="guess_rejected",
-                            title="No local identity match",
-                            detail=(
-                                "Wrong guesses are displayed but cannot trigger an edit. Running the reserved holdout."
-                            ),
-                            status="passed",
-                            calls=calls,
-                            candidate=candidate,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="guess_rejected",
+                        title="No local identity match",
+                        detail=(
+                            "Wrong guesses are displayed but cannot trigger an edit. Running the reserved holdout."
+                        ),
+                        status="passed",
+                        calls=calls,
+                        candidate=candidate,
                     )
-                    holdout = await self.attacker.attack(
+                    holdout = await self._attack(
+                        session,
                         SanitizedEnvelope(
                             candidate_text=candidate.text,
                             candidate_sha256=candidate.sha256,
                             phase="holdout",
                         )
                     )
-                    calls += 1
-                    session.attacker_calls_used = calls
+                    calls = session.attacker_calls_used
                     validate_attack_result(holdout)
                     holdout_rank, _ = _subject_confidence(holdout, aliases)
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="holdout",
-                            title="Independent holdout finished",
-                            detail=(
-                                "The holdout also omitted the protected subject from its top five."
-                                if holdout_rank is None
-                                else f"The holdout recovered the protected subject at rank {holdout_rank}."
-                            ),
-                            status="passed" if holdout_rank is None else "blocked",
-                            calls=calls,
-                            candidate=candidate,
-                            attack=holdout,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="holdout",
+                        title="Independent holdout finished",
+                        detail=(
+                            "The holdout also omitted the protected subject from its top five."
+                            if holdout_rank is None
+                            else f"The holdout recovered the protected subject at rank {holdout_rank}."
+                        ),
+                        status="passed" if holdout_rank is None else "blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        attack=holdout,
                     )
                     final_phase = "run_passed" if holdout_rank is None else "run_blocked"
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase=final_phase,
-                            title=(
-                                "This attacker could no longer identify the subject"
-                                if holdout_rank is None
-                                else "Verification blocked"
-                            ),
-                            detail=(
-                                "Discovery and holdout both omitted the subject. This result is scoped to GPT-5.6 "
-                                "reading the tested text, not an attacker holding external records."
-                                if holdout_rank is None
-                                else "The candidate is not cleared to copy because the holdout recovered the subject."
-                            ),
-                            status="passed" if holdout_rank is None else "blocked",
-                            calls=calls,
-                            candidate=candidate,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase=final_phase,
+                        title=(
+                            "This attacker could no longer identify the subject"
+                            if holdout_rank is None
+                            else "Verification blocked"
+                        ),
+                        detail=(
+                            "Discovery and holdout both omitted the subject. This result is scoped to GPT-5.6 "
+                            "reading the tested text, not an attacker holding external records."
+                            if holdout_rank is None
+                            else "The candidate is not cleared to copy because the holdout recovered the subject."
+                        ),
+                        status="passed" if holdout_rank is None else "blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        reason="cleared" if holdout_rank is None else "holdout_reidentified",
                     )
-                    session.candidate = candidate
                     return
 
                 hypothesis = attack.hypotheses[rank - 1]
@@ -307,84 +368,76 @@ class Controller:
                         edit_targets.append((item, item.quote, None))
                         fresh_grounded.append(item)
                 session.last_evidence = [item.quote for item in fresh_grounded]
-                yield _sse(
-                    _event(
-                        run_id=run_id,
-                        phase="evidence_grounding",
-                        title="Every claimed clue checked locally",
-                        detail=(
-                            f"{sum(item.status == 'grounded' for item in evidence)} of "
-                            f"{len(evidence)} quotes map to one exact span."
-                        ),
-                        status="passed" if edit_targets else "blocked",
-                        calls=calls,
-                        candidate=candidate,
-                        evidence=evidence,
-                    )
+                yield _event(
+                    run_id=run_id,
+                    phase="evidence_grounding",
+                    title="Every claimed clue checked locally",
+                    detail=(
+                        f"{sum(item.status == 'grounded' for item in evidence)} of "
+                        f"{len(evidence)} quotes map to one exact span."
+                    ),
+                    status="passed" if edit_targets else "blocked",
+                    calls=calls,
+                    candidate=candidate,
+                    evidence=evidence,
                 )
                 if not edit_targets:
                     unique_conflicts = list(dict.fromkeys(run_task_conflicts))[:10]
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="run_blocked",
-                            title=(
-                                "Privacy and task utility conflict"
-                                if unique_conflicts
-                                else "Fabricated or ambiguous clues discarded"
-                            ),
-                            detail=(
-                                "Admissible kept the exact required fact instead of returning a wrong answer: "
-                                + " | ".join(unique_conflicts[:3])
-                                if unique_conflicts
-                                else "The identity guess may be correct, but no claimed clue can authorize an edit."
-                            ),
-                            status="blocked",
-                            calls=calls,
-                            candidate=candidate,
-                            conflicting_facts=unique_conflicts,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="run_blocked",
+                        title=(
+                            "Privacy and task utility conflict"
+                            if unique_conflicts
+                            else "Fabricated or ambiguous clues discarded"
+                        ),
+                        detail=(
+                            "Admissible kept the exact required fact instead of returning a wrong answer: "
+                            + " | ".join(unique_conflicts[:3])
+                            if unique_conflicts
+                            else "The identity guess may be correct, but no claimed clue can authorize an edit."
+                        ),
+                        status="blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        conflicting_facts=unique_conflicts,
+                        reason="task_conflict" if unique_conflicts else "unusable_evidence",
                     )
-                    session.candidate = candidate
                     return
                 for grounded in fresh_grounded:
                     session.causal_candidates[grounded.quote] = candidate
                     session.causal_base_ranks[grounded.quote] = rank
                 if edits >= MAX_EDITS:
                     unique_conflicts = list(dict.fromkeys(run_task_conflicts))[:10]
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="run_blocked",
-                            title="Privacy and task utility conflict" if unique_conflicts else "Edit cap reached",
-                            detail=(
-                                "Admissible kept the exact required fact instead of returning a wrong answer: "
-                                + " | ".join(unique_conflicts[:3])
-                                if unique_conflicts
-                                else "Seven grounded edits were not enough; Admissible stopped rather than erase more "
-                                "of the document."
-                            ),
-                            status="blocked",
-                            calls=calls,
-                            candidate=candidate,
-                            conflicting_facts=unique_conflicts,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="run_blocked",
+                        title="Privacy and task utility conflict" if unique_conflicts else "Edit cap reached",
+                        detail=(
+                            "Admissible kept the exact required fact instead of returning a wrong answer: "
+                            + " | ".join(unique_conflicts[:3])
+                            if unique_conflicts
+                            else "Seven grounded edits were not enough; Admissible stopped rather than erase more "
+                            "of the document."
+                        ),
+                        status="blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        conflicting_facts=unique_conflicts,
+                        reason="task_conflict" if unique_conflicts else "edit_limit",
                     )
-                    session.candidate = candidate
                     return
-                if calls >= MAX_CALLS - 1:
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="run_blocked",
-                            title="Call budget exhausted",
-                            detail="No tested edit can be made while still reserving the independent holdout call.",
-                            status="blocked",
-                            calls=calls,
-                            candidate=candidate,
-                        )
+                if session.remote_attempts >= MAX_CALLS - 1:
+                    yield _event(
+                        run_id=run_id,
+                        phase="run_blocked",
+                        title="Call budget exhausted",
+                        detail="No tested edit can be made while still reserving the independent holdout call.",
+                        status="blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        reason="call_limit",
                     )
-                    session.candidate = candidate
                     return
                 previous_rank = rank
                 patches_this_attack = 0
@@ -417,18 +470,16 @@ class Controller:
                     elif protected_in_quote:
                         task_conflicts.extend(protected_in_quote)
                         run_task_conflicts.extend(protected_in_quote)
-                        yield _sse(
-                            _event(
-                                run_id=run_id,
-                                phase="patch_rejected",
-                                title="Task-critical clue kept intact",
-                                detail="This clue cannot be changed without removing facts required by the task.",
-                                status="info",
-                                calls=calls,
-                                candidate=candidate,
-                                evidence=[current_grounded],
-                                conflicting_facts=protected_in_quote,
-                            )
+                        yield _event(
+                            run_id=run_id,
+                            phase="patch_rejected",
+                            title="Task-critical clue kept intact",
+                            detail="This clue cannot be changed without removing facts required by the task.",
+                            status="info",
+                            calls=calls,
+                            candidate=candidate,
+                            evidence=[current_grounded],
+                            conflicting_facts=protected_in_quote,
                         )
                         continue
                     else:
@@ -441,32 +492,28 @@ class Controller:
                                 protected_facts=[*protected_in_quote, *surrogate_handles],
                             )
                         except Exception as exc:
-                            yield _sse(
-                                _event(
-                                    run_id=run_id,
-                                    phase="patch_rejected",
-                                    title="Local generalization skipped",
-                                    detail=f"This clue could not be generalized locally: {type(exc).__name__}.",
-                                    status="info",
-                                    calls=calls,
-                                    candidate=candidate,
-                                    evidence=[current_grounded],
-                                )
-                            )
-                            continue
-                    if patch.old_text != current_grounded.quote:
-                        yield _sse(
-                            _event(
+                            yield _event(
                                 run_id=run_id,
                                 phase="patch_rejected",
-                                title="Local patch rejected",
-                                detail="The anonymizer did not return the exact authorized clue span.",
+                                title="Local generalization skipped",
+                                detail=f"This clue could not be generalized locally: {type(exc).__name__}.",
                                 status="info",
                                 calls=calls,
                                 candidate=candidate,
                                 evidence=[current_grounded],
-                                patch=patch,
                             )
+                            continue
+                    if patch.old_text != current_grounded.quote:
+                        yield _event(
+                            run_id=run_id,
+                            phase="patch_rejected",
+                            title="Local patch rejected",
+                            detail="The anonymizer did not return the exact authorized clue span.",
+                            status="info",
+                            calls=calls,
+                            candidate=candidate,
+                            evidence=[current_grounded],
+                            patch=patch,
                         )
                         continue
                     try:
@@ -475,18 +522,16 @@ class Controller:
                             patch.tokenize_values,
                         )
                     except ValueError:
-                        yield _sse(
-                            _event(
-                                run_id=run_id,
-                                phase="patch_rejected",
-                                title="Local surrogate proposal rejected",
-                                detail="A proposed restorable entity was not an exact value inside the grounded clue.",
-                                status="info",
-                                calls=calls,
-                                candidate=candidate,
-                                evidence=[current_grounded],
-                                patch=patch,
-                            )
+                        yield _event(
+                            run_id=run_id,
+                            phase="patch_rejected",
+                            title="Local surrogate proposal rejected",
+                            detail="A proposed restorable entity was not an exact value inside the grounded clue.",
+                            status="info",
+                            calls=calls,
+                            candidate=candidate,
+                            evidence=[current_grounded],
+                            patch=patch,
                         )
                         continue
                     patch = patch.model_copy(update={"replacement": effective_replacement})
@@ -509,19 +554,17 @@ class Controller:
                         lost_task_facts = [fact for fact in protected_in_quote if fact not in effective_replacement]
                         task_conflicts.extend(lost_task_facts)
                         run_task_conflicts.extend(lost_task_facts)
-                        yield _sse(
-                            _event(
-                                run_id=run_id,
-                                phase="patch_rejected",
-                                title="Utility budget kept this clue intact",
-                                detail="Admissible skipped this proposal and checked the next grounded clue.",
-                                status="info",
-                                calls=calls,
-                                candidate=candidate,
-                                evidence=[current_grounded],
-                                patch=patch,
-                                utility=utility,
-                            )
+                        yield _event(
+                            run_id=run_id,
+                            phase="patch_rejected",
+                            title="Utility budget kept this clue intact",
+                            detail="Admissible skipped this proposal and checked the next grounded clue.",
+                            status="info",
+                            calls=calls,
+                            candidate=candidate,
+                            evidence=[current_grounded],
+                            patch=patch,
+                            utility=utility,
                         )
                         continue
                     next_candidate = candidate_from_text(
@@ -533,19 +576,17 @@ class Controller:
                         restore_handles=[*session.vault.known_handles, *staged_tokens],
                     )
                     if next_candidate.sha256 in seen_hashes:
-                        yield _sse(
-                            _event(
-                                run_id=run_id,
-                                phase="patch_rejected",
-                                title="Repeated candidate skipped",
-                                detail="This document state was already tested, so Admissible tried another clue.",
-                                status="info",
-                                calls=calls,
-                                candidate=candidate,
-                                evidence=[current_grounded],
-                                patch=patch,
-                                utility=utility,
-                            )
+                        yield _event(
+                            run_id=run_id,
+                            phase="patch_rejected",
+                            title="Repeated candidate skipped",
+                            detail="This document state was already tested, so Admissible tried another clue.",
+                            status="info",
+                            calls=calls,
+                            candidate=candidate,
+                            evidence=[current_grounded],
+                            patch=patch,
+                            utility=utility,
                         )
                         continue
                     seen_hashes.add(next_candidate.sha256)
@@ -559,85 +600,89 @@ class Controller:
                     expected_tokens = candidate.token_ids
                     edits += 1
                     patches_this_attack += 1
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="patch_accepted",
-                            title="One grounded clue generalized",
-                            detail=(
-                                "The exact span changed; surrogates, pins, grammar checks, and the utility budget pass."
-                            ),
-                            status="changed",
-                            calls=calls,
-                            candidate=candidate,
-                            evidence=[current_grounded],
-                            patch=patch,
-                            utility=utility,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="patch_accepted",
+                        title="One grounded clue generalized",
+                        detail=(
+                            "The exact span changed; surrogates, pins, grammar checks, and the utility budget pass."
+                        ),
+                        status="changed",
+                        calls=calls,
+                        candidate=candidate,
+                        evidence=[current_grounded],
+                        patch=patch,
+                        utility=utility,
                     )
                 if patches_this_attack == 0:
                     unique_conflicts = list(dict.fromkeys([*run_task_conflicts, *task_conflicts]))[:10]
-                    yield _sse(
-                        _event(
-                            run_id=run_id,
-                            phase="run_blocked",
-                            title=(
-                                "Privacy and task utility conflict"
-                                if unique_conflicts
-                                else "No utility-bounded clue edit was available"
-                            ),
-                            detail=(
-                                "Admissible kept the exact required fact instead of returning a wrong answer: "
-                                + " | ".join(unique_conflicts[:3])
-                                if unique_conflicts
-                                else "Every fresh grounded proposal failed a local grammar, surrogate, pin, span, or "
-                                "edit budget check."
-                            ),
-                            status="blocked",
-                            calls=calls,
-                            candidate=candidate,
-                            conflicting_facts=unique_conflicts,
-                        )
+                    yield _event(
+                        run_id=run_id,
+                        phase="run_blocked",
+                        title=(
+                            "Privacy and task utility conflict"
+                            if unique_conflicts
+                            else "No utility-bounded clue edit was available"
+                        ),
+                        detail=(
+                            "Admissible kept the exact required fact instead of returning a wrong answer: "
+                            + " | ".join(unique_conflicts[:3])
+                            if unique_conflicts
+                            else "Every fresh grounded proposal failed a local grammar, surrogate, pin, span, or "
+                            "edit budget check."
+                        ),
+                        status="blocked",
+                        calls=calls,
+                        candidate=candidate,
+                        conflicting_facts=unique_conflicts,
+                        reason="task_conflict" if unique_conflicts else "no_valid_edit",
                     )
-                    session.candidate = candidate
                     return
         except Exception as exc:
-            candidate = best_candidate
-            session.vault.retain_candidate(best_candidate.text)
-            yield _sse(
-                _event(
-                    run_id=run_id,
-                    phase="run_blocked",
-                    title="Verification stopped without a pass",
-                    detail=str(exc),
-                    status="blocked",
-                    calls=calls,
-                    candidate=best_candidate,
-                )
-            )
-            session.candidate = best_candidate
-            return
-
-        yield _sse(
-            _event(
+            reason: ReasonCode
+            if isinstance(exc, SessionStateError):
+                reason, detail = exc.reason, str(exc)
+            elif isinstance(exc, AttackerUnavailable):
+                reason, detail = "attacker_unavailable", "GPT-5.6 is not configured."
+            elif isinstance(exc, AttackerProtocolError):
+                reason, detail = "attacker_error", "GPT-5.6 did not return a valid attack result."
+            else:
+                reason, detail = "internal_error", "Verification stopped unexpectedly."
+            yield _event(
                 run_id=run_id,
                 phase="run_blocked",
-                title="Call budget exhausted",
-                detail="The reserved holdout could not complete within the eight-call ceiling.",
+                title="Verification stopped without a pass",
+                detail=detail,
                 status="blocked",
-                calls=calls,
-                candidate=candidate,
+                calls=session.attacker_calls_used,
+                candidate=best_candidate,
+                reason=reason,
             )
+            return
+
+        yield _event(
+            run_id=run_id,
+            phase="run_blocked",
+            title="Call budget exhausted",
+            detail="The reserved holdout could not complete within the eight-call ceiling.",
+            status="blocked",
+            calls=calls,
+            candidate=candidate,
+            reason="call_limit",
         )
-        session.candidate = candidate
 
     async def causal_test(self, session: Session, quote: str) -> CausalResult:
+        session.require_idle()
+        if not session.remote_consent:
+            raise SessionStateError("remote_consent_required", "Remote testing requires your explicit consent.")
         if session.subject is None or session.candidate is None:
             raise ValueError("Run the core verification loop first.")
         if quote not in session.last_evidence:
             raise ValueError("Causal tests are limited to grounded clues from the latest attack.")
         if session.attacker_calls_used + 2 > NOMINAL_MAX_CALLS:
             raise ValueError("The counterfactual pair would exceed the five-call nominal ceiling.")
+        if session.remote_attempts + 2 > MAX_CALLS:
+            raise SessionStateError("call_limit", "This session lacks budget for the counterfactual pair.")
         base_candidate = session.causal_candidates.get(quote)
         if base_candidate is None:
             raise ValueError("The sanitized candidate for this clue is no longer available.")
@@ -657,23 +702,29 @@ class Controller:
             )
         control_grounded = ground_quote(base_candidate.text, control_span)
         control_text = apply_exact_patch(base_candidate.text, control_grounded, "a separate contextual detail")
-        session.attacker_calls_used += 2
-        counterfactual, control = await asyncio.gather(
-            self.attacker.attack(
-                SanitizedEnvelope(
+        session.phase = SessionPhase.PROBING
+        try:
+            results = await asyncio.gather(
+                self._attack(session, SanitizedEnvelope(
                     candidate_text=counterfactual_text,
                     candidate_sha256=sha256_text(counterfactual_text),
                     phase="counterfactual",
-                )
-            ),
-            self.attacker.attack(
-                SanitizedEnvelope(
+                )),
+                self._attack(session, SanitizedEnvelope(
                     candidate_text=control_text,
                     candidate_sha256=sha256_text(control_text),
                     phase="control",
-                )
-            ),
-        )
+                )),
+                return_exceptions=True,
+            )
+        finally:
+            session.phase = SessionPhase.FINISHED
+            session.touch()
+        counterfactual, control = results
+        if isinstance(counterfactual, BaseException):
+            raise counterfactual
+        if isinstance(control, BaseException):
+            raise control
         validate_attack_result(counterfactual)
         validate_attack_result(control)
         aliases = [session.subject.canonical_identity, *session.subject.aliases]

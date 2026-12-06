@@ -32,3 +32,9 @@ jobs:
         run: pnpm test
       - name: Test backend
         run: uv run --project backend pytest
+      - name: Lint backend
+        run: uv run --project backend ruff check backend/src backend/tests backend/scripts
+      - name: Typecheck backend
+        run: uv run --project backend mypy backend/src
+      - name: Verify frontend type generation
+        run: uv run --project backend python backend/scripts/generate_types.py --check

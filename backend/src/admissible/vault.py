@@ -278,7 +278,7 @@ class LocalVault:
     ) -> str:
         normalized_type = identifier_type.casefold() if identifier_type else None
         if normalized_type == "email" or EMAIL.fullmatch(original):
-            if subject_name is None:
+            if subject_name is None or salt:
                 subject_name = self._person(label, salt=salt)
             local = f"{subject_name[0]}.{subject_name[1]}".casefold()
             return f"{local}@example.invalid"

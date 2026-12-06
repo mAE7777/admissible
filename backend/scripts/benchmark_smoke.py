@@ -137,6 +137,8 @@ def run_cloak_condition(client: httpx.Client, case: BenchmarkCase) -> dict[str, 
                 "subject": case.protected_subject.model_dump(mode="json"),
                 "identifiers": case.direct_identifiers,
                 "pins": case.utility_pins,
+                "task": "Summarize the document while preserving the pinned facts.",
+                "allow_remote": True,
             },
         )
         confirmed.raise_for_status()
@@ -492,7 +494,7 @@ def main() -> int:
     selected = select_cases(args.mode, args.case_ids)
     results = load_results(args.results)
     budget = RemoteBudget(args.max_new_remote_calls)
-    cache_complete = not args.rerun_cloak and all(
+    cache_complete = not args.rerun_admissible and all(
         isinstance(results["cases"].get(case.case_id), dict)
         and results["cases"][case.case_id].get("case_fingerprint") == corpus_fingerprint(case)
         and all(
@@ -518,6 +520,8 @@ def main() -> int:
             )
         )
         return 0
+    if args.max_new_remote_calls == 0:
+        raise ValueError("No current benchmark cache for these cases; zero-call mode did not contact the service.")
 
     with httpx.Client(base_url=BASE_URL, timeout=240.0) as client:
         health = client.get("/api/health")
@@ -540,7 +544,7 @@ def main() -> int:
                 results["cases"][case.case_id] = case_cache
             conditions: dict[str, Any] = case_cache["conditions"]
             for condition in CONDITIONS:
-                force_cloak = args.rerun_cloak and condition == "cloak"
+                force_cloak = args.rerun_admissible and condition == "cloak"
                 if condition_cache_is_current(condition, conditions.get(condition)) and not force_cloak:
                     continue
                 maximum = 8 if condition == "cloak" else 1

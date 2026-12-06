@@ -5,6 +5,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from admissible.controller import parse_sse_payload
 from admissible.main import app
 
 
@@ -64,6 +65,44 @@ def test_session_rejects_empty_and_oversized_documents() -> None:
     with TestClient(app) as client:
         assert client.post("/api/sessions", json={"text": "  "}).status_code == 422
         assert client.post("/api/sessions", json={"text": "x" * 12_001}).status_code == 422
+
+
+def test_session_confirmation_is_atomic_and_can_replace_an_existing_email_mapping() -> None:
+    document = "Mara Voss wrote a report. Send questions to mara@example.invalid."
+    body = {
+        "subject": {"canonical_identity": "Mara Voss"},
+        "task": "Summarize the report",
+        "identifiers": ["mara@example.invalid"],
+    }
+    with TestClient(app) as client:
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/runs").headers["Admissible-Reason"] == "not_confirmed"
+        first = client.post(f"{base}/confirm", json=body)
+        assert first.status_code == 200
+        text = first.json()["candidate"]["text"]
+        denied = client.post(f"{base}/confirm", json={**body, "pins": ["mara@example.invalid"], "allow_remote": True})
+        assert denied.status_code == 422
+        assert client.post(f"{base}/restore", json={"text": text}).json()["restored_text"] == document
+        run = client.post(f"{base}/runs")
+        assert run.status_code == 200
+        events = parse_sse_payload(run.text)
+        assert [(event["phase"], event["reason"], event["calls_used"]) for event in events] == [
+            ("run_blocked", "remote_consent_required", 0),
+        ]
+        assert client.post(f"{base}/runs").headers["Admissible-Reason"] == "already_run"
+        reconfirmed = client.post(f"{base}/confirm", json=body)
+        assert reconfirmed.status_code == 200
+        new_text = reconfirmed.json()["candidate"]["text"]
+        assert client.post(f"{base}/restore", json={"text": new_text}).json()["restored_text"] == document
+
+
+def test_validation_error_never_echoes_input() -> None:
+    with TestClient(app) as client:
+        response = client.post("/api/sessions", json={"text": ["private patient note"]})
+    assert response.status_code == 422
+    assert response.json()["reason"] == "invalid_request"
+    assert "private patient note" not in response.text
 
 
 def test_contextual_employer_is_an_organization_surrogate_and_restores_exactly() -> None:

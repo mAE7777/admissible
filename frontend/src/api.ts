@@ -1,5 +1,6 @@
 import type {
   CausalResult,
+  ConfirmSessionRequest,
   ConfirmResponse,
   Health,
   RecordedRun,
@@ -29,12 +30,7 @@ export const api = {
     }),
   confirm: (
     sessionId: string,
-    body: {
-      subject: { canonical_identity: string; aliases: string[] };
-      identifiers: string[];
-      pins: string[];
-      task: string;
-    },
+    body: ConfirmSessionRequest,
   ) =>
     requestJson<ConfirmResponse>(`/api/sessions/${sessionId}/confirm`, {
       method: "POST",
@@ -52,7 +48,8 @@ export const api = {
       body: JSON.stringify({ quote }),
     }),
   destroy: async (sessionId: string) => {
-    await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    const response = await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(`Could not delete the session (${response.status}).`);
   },
 };
 
@@ -67,6 +64,7 @@ export async function streamRun(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false;
   while (true) {
     const { done, value } = await reader.read();
     buffer += decoder.decode(value, { stream: !done });
@@ -77,10 +75,16 @@ export async function streamRun(
         .split("\n")
         .find((line) => line.startsWith("data: "))
         ?.slice(6);
-      if (data) onEvent(JSON.parse(data) as TraceEvent);
+      if (data) {
+        const event = JSON.parse(data) as TraceEvent;
+        if (finished) throw new Error("The attack stream continued after its verdict.");
+        finished = event.phase === "run_passed" || event.phase === "run_blocked";
+        onEvent(event);
+      }
     }
     if (done) break;
   }
+  if (!finished || buffer.trim()) throw new Error("The attack stream ended without a complete verdict.");
 }
 
 export const TOKEN_INSTRUCTION =

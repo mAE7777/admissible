@@ -41,6 +41,8 @@ def main() -> int:
                     "subject": {"canonical_identity": SUBJECT, "aliases": [ALIAS]},
                     "identifiers": [],
                     "pins": ["university mathematics newsletter"],
+                    "task": "Summarize the research for a university mathematics newsletter.",
+                    "allow_remote": True,
                 },
             )
             confirmed.raise_for_status()
