@@ -92,3 +92,8 @@ ignore = ["S101"]
 python_version = "3.12"
 strict = true
 packages = ["admissible"]
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime", "peft", "tokenizers", "torch", "transformers"]
+ignore_missing_imports = true
+follow_imports = "skip"

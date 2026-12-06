@@ -50,8 +50,8 @@ jobs:
         run: uv run pytest
       - name: Lint backend
         run: uv run ruff check backend/src backend/tests backend/scripts hatch_build.py
-      - name: Typecheck backend
-        run: uv run mypy backend/src
+      - name: Typecheck backend and local adapters
+        run: uv run mypy backend/src lab/admissible_local
       - name: Verify frontend type generation
         run: uv run python backend/scripts/generate_types.py --check
       - name: Build release wheel

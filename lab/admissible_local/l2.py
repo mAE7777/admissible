@@ -9,6 +9,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ._onnx import FloatArray, InferenceSession, Tokenizer
+
 WINDOW = 256
 STRIDE = 192
 
@@ -38,27 +40,27 @@ def windows(n_tokens: int, size: int = WINDOW - 2, stride: int = STRIDE) -> list
 
 
 def decode(
-    text: str, offsets: list[tuple[int, int]], probs: np.ndarray, labels: list[str], threshold: float = 0.5
+    text: str, offsets: list[tuple[int, int]], probs: FloatArray, labels: list[str], threshold: float = 0.5
 ) -> list[ClueSpan]:
     """Merge token-level BIO probabilities into spans; score is the mean kind probability."""
     kinds = sorted({lab[2:] for lab in labels if lab != "O"})
     kind_prob = {k: probs[:, [i for i, lab in enumerate(labels) if lab[2:] == k]].sum(1) for k in kinds}
     best = probs.argmax(1)
-    spans: list[ClueSpan] = []
-    cur: list | None = None
+    type PendingSpan = tuple[int, int, str, list[float]]
+    spans: list[PendingSpan] = []
+    cur: PendingSpan | None = None
     for t, (a, b) in enumerate(offsets):
         if a == b:
             continue
         lab = labels[best[t]]
         kind = lab[2:] if lab != "O" and kind_prob[lab[2:]][t] >= threshold else None
-        cont = cur is not None and kind == cur[2] and lab.startswith("I-") and text[cur[1] : a].strip() == ""
-        if kind and cont:
-            cur[1] = b
+        if kind and cur is not None and kind == cur[2] and lab.startswith("I-") and text[cur[1] : a].strip() == "":
             cur[3].append(kind_prob[kind][t])
+            cur = (cur[0], b, kind, cur[3])
             continue
         if cur:
             spans.append(cur)
-        cur = [a, b, kind, [kind_prob[kind][t]]] if kind else None
+        cur = (a, b, kind, [kind_prob[kind][t]]) if kind else None
     if cur:
         spans.append(cur)
     out = []
@@ -74,8 +76,8 @@ def decode(
 
 @dataclass
 class ClueDetector:
-    session: object
-    tokenizer: object
+    session: InferenceSession
+    tokenizer: Tokenizer
     labels: list[str]
     threshold: float
     cls_id: int
@@ -97,7 +99,7 @@ class ClueDetector:
         tok.no_padding()
         return cls(session, tok, meta["labels"], meta["threshold"], meta["cls_id"], meta["sep_id"])
 
-    def token_probs(self, text: str) -> tuple[list[tuple[int, int]], np.ndarray]:
+    def token_probs(self, text: str) -> tuple[list[tuple[int, int]], FloatArray]:
         enc = self.tokenizer.encode(text, add_special_tokens=False)
         ids, offsets = enc.ids, enc.offsets
         n = len(ids)

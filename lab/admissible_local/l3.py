@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol, cast
 
 import numpy as np
+
+from ._onnx import FloatArray, InferenceSession, Tokenizer
 
 ID_KEYS = ("id", "identity", "name", "candidate_id")
 LETTERS = "ABCDEFGHIJKLMNOP"
@@ -29,14 +32,14 @@ class LinkageResult(NamedTuple):
     scored_by_model: int
 
 
-def candidate_id(rec: dict, index: int) -> str:
+def candidate_id(rec: Mapping[str, object], index: int) -> str:
     for k in ID_KEYS:
         if rec.get(k) not in (None, ""):
             return str(rec[k])
     return str(index)
 
 
-def serialize(rec: dict) -> str:
+def serialize(rec: Mapping[str, object]) -> str:
     parts = []
     for k, v in rec.items():
         if k in ID_KEYS or v in (None, ""):
@@ -50,7 +53,7 @@ def _norm_tokens(s: str) -> list[str]:
     return [w for w in WORD.findall(s) if w not in STOP and (len(w) > 2 or w.isdigit())]
 
 
-def overlap_scores(text: str, roster: list[dict]) -> np.ndarray:
+def overlap_scores(text: str, roster: Sequence[Mapping[str, object]]) -> FloatArray:
     """Baseline: per field, the share of the field's content words that occur in the document, summed."""
     doc = set(_norm_tokens(text))
     out = []
@@ -77,8 +80,8 @@ def focus(text: str, max_chars: int = 2400) -> str:
 
 @dataclass
 class Embedder:
-    session: object
-    tokenizer: object
+    session: InferenceSession
+    tokenizer: Tokenizer
 
     @classmethod
     def load(cls, d: Path) -> Embedder:
@@ -90,7 +93,7 @@ class Embedder:
         tok.enable_padding()
         return cls(ort.InferenceSession(str(d / "model.int8.onnx"), providers=["CPUExecutionProvider"]), tok)
 
-    def __call__(self, texts: list[str]) -> np.ndarray:
+    def __call__(self, texts: list[str]) -> FloatArray:
         enc = self.tokenizer.encode_batch(texts)
         ids = np.array([e.ids for e in enc], dtype=np.int64)
         mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
@@ -98,20 +101,28 @@ class Embedder:
         if "token_type_ids" in {i.name for i in self.session.get_inputs()}:
             feeds["token_type_ids"] = np.zeros_like(ids)
         cls_vec = self.session.run(None, feeds)[0][:, 0]
-        return cls_vec / np.linalg.norm(cls_vec, axis=1, keepdims=True)
+        return cast(FloatArray, cls_vec / np.linalg.norm(cls_vec, axis=1, keepdims=True))
 
 
-def retrieval_scores(text: str, roster: list[dict], embedder: Embedder | None) -> np.ndarray:
+def retrieval_scores(text: str, roster: Sequence[Mapping[str, object]], embedder: Embedder | None) -> FloatArray:
     ov = overlap_scores(text, roster)
     score = (ov - ov.mean()) / (ov.std() + 1e-6)
     if embedder is not None:
         vecs = embedder([focus(text, 2000)] + [serialize(r) for r in roster])
         cos = vecs[1:] @ vecs[0]
         score = score + (cos - cos.mean()) / (cos.std() + 1e-6)
-    return score
+    return cast(FloatArray, score)
 
 
-def build_prompt(tokenizer, text: str, options: list[dict]) -> str:
+class ChatTokenizer(Protocol):
+    def apply_chat_template(
+        self, messages: list[dict[str, str]], *, tokenize: Literal[False], add_generation_prompt: bool,
+    ) -> str: ...
+    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]: ...
+    def __call__(self, text: str, *, return_tensors: Literal["pt"]) -> Any: ...
+
+
+def build_prompt(tokenizer: ChatTokenizer, text: str, options: Sequence[Mapping[str, object]]) -> str:
     lines = [f"{LETTERS[i]}. {serialize(r)}" for i, r in enumerate(options)]
     user = (
         f"Document:\n<<<\n{focus(text)}\n>>>\n\nCandidate records:\n"
@@ -122,7 +133,7 @@ def build_prompt(tokenizer, text: str, options: list[dict]) -> str:
     return tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
 
-def letter_ids(tokenizer, k: int) -> list[int]:
+def letter_ids(tokenizer: ChatTokenizer, k: int) -> list[int]:
     ids = [tokenizer.encode(LETTERS[i], add_special_tokens=False) for i in range(k)]
     assert all(len(x) == 1 for x in ids), "option letters must be single tokens"
     return [x[0] for x in ids]
@@ -130,8 +141,8 @@ def letter_ids(tokenizer, k: int) -> list[int]:
 
 @dataclass
 class LinkageAttacker:
-    model: object
-    tokenizer: object
+    model: Any
+    tokenizer: ChatTokenizer
     embedder: Embedder | None
     top_k: int
     epsilon: float
@@ -157,7 +168,7 @@ class LinkageAttacker:
         embedder = Embedder.load(emb_dir) if emb_dir.exists() else None
         return cls(model, tok, embedder, cfg["top_k"], cfg["epsilon"])
 
-    def option_logprobs(self, text: str, options: list[dict]) -> np.ndarray:
+    def option_logprobs(self, text: str, options: Sequence[Mapping[str, object]]) -> FloatArray:
         import torch
 
         prompt = build_prompt(self.tokenizer, text, options)
@@ -165,9 +176,9 @@ class LinkageAttacker:
         with torch.no_grad():
             logits = self.model(**ids).logits[0, -1]
         sel = logits[letter_ids(self.tokenizer, len(options))].double().cpu()
-        return torch.log_softmax(sel, -1).numpy()
+        return cast(FloatArray, torch.log_softmax(sel, -1).numpy())
 
-    def __call__(self, text: str, roster: list[dict]) -> LinkageResult:
+    def __call__(self, text: str, roster: Sequence[Mapping[str, object]]) -> LinkageResult:
         if not roster:
             return LinkageResult([], 0.0, 0)
         ids = [candidate_id(r, i) for i, r in enumerate(roster)]

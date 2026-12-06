@@ -6,6 +6,7 @@ Weights load from the directory in ADMISSIBLE_MODEL_DIR (see `python -m admissib
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 
@@ -40,6 +41,6 @@ def detect_clues(text: str) -> list[ClueSpan]:
     return _detector(model_dir())(text)
 
 
-def rank_roster(text: str, roster: list[dict]) -> LinkageResult:
+def rank_roster(text: str, roster: Sequence[Mapping[str, object]]) -> LinkageResult:
     """Rank roster records by how likely each is the person the document describes."""
     return _attacker(model_dir())(text, roster)
