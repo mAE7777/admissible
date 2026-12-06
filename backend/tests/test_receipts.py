@@ -70,3 +70,12 @@ def test_signing_failure_holds_without_issuing_a_receipt(monkeypatch: pytest.Mon
     monkeypatch.setenv("ADMISSIBLE_SIGNING_KEY", str(tmp_path))
     event = _terminal()
     assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604])
+def test_signing_holds_if_private_key_permissions_are_insecure(tmp_path: Path, mode: int) -> None:
+    assert _terminal()["phase"] == "run_passed"
+    key = tmp_path / "receipt.ed25519"
+    key.chmod(mode)
+    event = _terminal()
+    assert (event["phase"], event["reason"], event["receipt"]) == ("run_blocked", "receipt_unavailable", None)

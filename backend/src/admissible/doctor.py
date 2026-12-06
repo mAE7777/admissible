@@ -33,13 +33,15 @@ def _signing_key_status() -> dict[str, str]:
         mode = oct(stat.S_IMODE(metadata.st_mode))
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != 32:
             return {"status": "invalid"}
+        if metadata.st_mode & 0o077:
+            return {"status": "insecure_permissions", "permissions": mode}
         public_key = _key(path, create=False).public_key().public_bytes_raw()
     except FileNotFoundError:
         return {"status": "missing"}
     except (OSError, ValueError):
         return {"status": "unreadable"}
     return {
-        "status": "insecure_permissions" if metadata.st_mode & 0o077 else "ready",
+        "status": "ready",
         "permissions": mode,
         "public_key_sha256": hashlib.sha256(public_key).hexdigest(),
     }

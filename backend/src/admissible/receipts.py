@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -31,9 +32,17 @@ def _key_path() -> Path:
     return state / "admissible" / "receipt.ed25519"
 
 
+def _read_key(path: Path) -> Ed25519PrivateKey:
+    with path.open("rb") as handle:
+        mode = os.fstat(handle.fileno()).st_mode
+        if not stat.S_ISREG(mode) or mode & 0o077:
+            raise PermissionError("The signing key must be a private regular file.")
+        return Ed25519PrivateKey.from_private_bytes(handle.read(33))
+
+
 def _key(path: Path, *, create: bool) -> Ed25519PrivateKey:
     try:
-        return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
+        return _read_key(path)
     except FileNotFoundError:
         if not create:
             raise
@@ -47,7 +56,7 @@ def _key(path: Path, *, create: bool) -> Ed25519PrivateKey:
             os.link(pending.name, path)
         except FileExistsError:
             pass
-    return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
+    return _read_key(path)
 
 
 def sign_receipt(claims: ReleaseClaims) -> ReleaseReceipt:
