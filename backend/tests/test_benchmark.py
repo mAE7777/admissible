@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -9,11 +10,17 @@ from fastapi.testclient import TestClient
 
 import admissible.main as main_module
 from admissible.benchmark import (
+    corpus_fingerprint,
     load_benchmark_corpus,
     naive_direct_identifier_candidate,
     validate_result_cache_models,
 )
+from admissible.controller import CONTROLLER_PROTOCOL_VERSION
 from admissible.models import AttackResult, SanitizedEnvelope
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import benchmark_smoke  # noqa: E402
 
 
 class CapturingAttacker:
@@ -108,3 +115,37 @@ def test_benchmark_cache_rejects_wrong_returned_model(tmp_path: Path) -> None:
     path.write_text(json.dumps(poisoned), encoding="utf-8")
     with pytest.raises(ValueError, match="non-GPT-5.6 model"):
         validate_result_cache_models(json.loads(path.read_text(encoding="utf-8")))
+
+
+def test_sanity_report_discloses_mixed_controller_versions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    results_path = tmp_path / "results.json"
+    report_path = tmp_path / "report.md"
+    results = benchmark_smoke.load_results(results_path)
+    for case in load_benchmark_corpus().cases:
+        current = case.case_id in benchmark_smoke.SANITY_CASE_IDS
+        outcome = {
+            "status": "ok", "reidentified": True, "rank": 1, "calls": 1,
+            "returned_models": ["gpt-5.6-sol-2026-07-01"],
+        }
+        results["cases"][case.case_id] = {
+            "case_fingerprint": corpus_fingerprint(case),
+            "conditions": {
+                "raw": outcome,
+                "direct_identifier_only": outcome,
+                "cloak": {
+                    **outcome, "reidentified": not current,
+                    "controller_protocol_version": CONTROLLER_PROTOCOL_VERSION if current else "archived.v1",
+                },
+            },
+        }
+    results_path.write_text(json.dumps(results))
+    monkeypatch.setattr(sys, "argv", [
+        "benchmark_smoke.py", "sanity", "--max-new-remote-calls", "0",
+        "--results", str(results_path), "--report", str(report_path),
+    ])
+
+    assert benchmark_smoke.main() == 0
+    report = report_path.read_text()
+    assert "Admissible 80% (mixed controller protocols)" in report
+    assert f"`{CONTROLLER_PROTOCOL_VERSION}`: 3 scored" in report
+    assert "`archived.v1`: 12 scored" in report

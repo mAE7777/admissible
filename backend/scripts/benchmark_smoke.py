@@ -281,6 +281,12 @@ def write_report(
         for condition in case.get("conditions", {}).values()
     )
     execution_calls = int(results.get("execution_remote_calls", represented_calls))
+    scored_protocols: dict[str, int] = {}
+    for outcome in condition_results["cloak"]:
+        if outcome.get("status") == "ok":
+            version = outcome.get("controller_protocol_version") or "unknown"
+            scored_protocols[version] = scored_protocols.get(version, 0) + 1
+    mixed = bool(scored_protocols.keys() - {controller_version})
     returned_models = sorted(
         {
             model
@@ -291,15 +297,21 @@ def write_report(
     )
     headline = (
         f"raw {rates['raw']:.0%} → naive redaction {rates['direct_identifier_only']:.0%} "
-        f"→ Admissible {rates['cloak']:.0%}"
+        f"→ Admissible {rates['cloak']:.0%}" + (" (mixed controller protocols)" if mixed else "")
     )
     lines = [
         "# Admissible benchmark smoke set",
         "",
         f"- Date: {datetime.now().astimezone().date().isoformat()}",
         f"- Status: **{'complete' if complete else 'partial'} reported smoke set**",
-        f"- Controller protocol: `{controller_version}`",
+        f"- Controller protocol{' targeted by this run' if mixed else ''}: `{controller_version}`",
         f"- Headline: **{headline}**",
+        *(
+            ["- Admissible scores by protocol: " + ", ".join(
+                f"`{version}`: {count} scored" for version, count in sorted(scored_protocols.items())
+            ) + ". Overall and breakdown rates are pooled, not a comparison of controller versions."]
+            if mixed else []
+        ),
         f"- Sample: {len(cases)} English synthetic cases; {qualified}/{len(cases)} raw-identifiable",
         f"- Attacker: fixed cross-family GPT-5.6 adapter; returned models: {', '.join(returned_models) or 'not run'}",
         f"- Final-condition remote calls represented: {represented_calls}",
@@ -330,7 +342,7 @@ def write_report(
             "requires a separate high-effort holdout. Causal deepening is disabled."
         ),
         "",
-        "## Same-case controller change",
+        "## Historical same-case controller change",
         "",
         (
             "The pre-fix run on these exact fixtures and the same GPT-5.6 attacker was **raw 100% → naive 60% → "
