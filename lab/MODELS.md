@@ -66,6 +66,7 @@ document. The real check (R3) uses the five scenario rosters, both the closed-wo
 - Synthetic rosters reward literal attribute matches, which is where the overlap baseline is strong.
 - Without the adapter, the LM is worse than overlap. Training with shuffled option order collapsed to chance.
 - The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 23rd.
+- Profile-style rosters (30%) show the event as year-month only. The true anonymity set can still exclude a neighbour whose event falls on a different day of the same month, so the 'top-1 inside the true anonymity set' metric is slightly strict for those rosters.
 - Real rosters are tiny: 5 scenarios.
 - CPU latency is seconds per roster: `rank_roster` is a batch audit tool, not an interactive one.
 - The ranking says which record fits the document best. It does not prove that a real attacker could find that
