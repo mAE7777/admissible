@@ -115,6 +115,8 @@ function App() {
           format: roster.name.toLowerCase().endsWith(".json") ? "json" : "csv",
           text: await roster.text(),
         });
+      } else {
+        await api.deleteRoster(session.session_id);
       }
     } catch (cause) {
       setError(message(cause));

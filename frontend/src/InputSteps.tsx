@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useRef, type Dispatch, type SetStateAction } from "react";
 import { replacedValueMentions } from "./mentions";
 import { codePointLength, limitCodePoints, MAX_DOCUMENT_CODEPOINTS } from "./text";
 import type { Health, SanitizedCandidate, SessionDraft } from "./types";
@@ -165,18 +165,27 @@ export function ReadyStep({ candidate, allowRemote, health, roster, setRoster, b
   busy: boolean;
   startAttack: () => void;
 }) {
+  const rosterInput = useRef<HTMLInputElement>(null);
   return (
     <div className="candidate-stage">
       <div className="run-gate">
         <label>
           Optional local roster (CSV or JSON with identity and optional profile)
           <input
+            ref={rosterInput}
             type="file"
             accept=".csv,.json"
             onChange={(event) => setRoster(event.target.files?.[0] ?? null)}
           />
         </label>
-          {roster && <p>Roster selected: {roster.name}</p>}
+        {roster && <>
+          <p>Roster selected: {roster.name}</p>
+          <button className="secondary-button" type="button" onClick={() => {
+            if (rosterInput.current) rosterInput.current.value = "";
+            setRoster(null);
+            rosterInput.current?.focus();
+          }}>Remove roster</button>
+        </>}
         <p>
           {allowRemote
             ? "Local checks run first. Only this working copy can go to GPT-5.6."

@@ -191,6 +191,29 @@ def test_upload_roster_keeps_records_local_and_blocks_linkage_before_egress(monk
         assert events[-1]["calls_used"] == 0
         assert events[-1]["tiers"][2]["status"] == "pass"
         assert events[-1]["tiers"][3]["subject_rank"] == 1
+
+
+def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
+    def rank_roster(_text: str, roster: list[dict[str, str]]) -> SimpleNamespace:
+        return SimpleNamespace(ranked_ids=[roster[0]["id"]])
+
+    monkeypatch.setattr("admissible.tiers._lab_module", lambda: SimpleNamespace(
+        detect_clues=lambda _text: [], rank_roster=rank_roster,
+    ))
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": "Mara Voss wrote a report about the delay."}).json()
+        base = f"/api/sessions/{created['session_id']}"
+        confirm = {"subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report"}
+        assert client.post(f"{base}/confirm", json=confirm).status_code == 200
+        assert client.put(f"{base}/roster", json={"format": "csv", "text": "identity\nMara Voss"}).status_code == 200
+        assert parse_sse_payload(client.post(f"{base}/runs").text)[-1]["reason"] == "local_risk"
+        assert client.post(f"{base}/confirm", json=confirm).status_code == 200
+        removed = client.delete(f"{base}/roster")
+        assert removed.status_code == 200
+        assert removed.json() == {"count": 0}
+        result = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        assert result["phase"] == "run_passed"
+        assert result["tiers"][3]["status"] == "skipped"
         assert events[-1]["tiers"][4]["status"] == "skipped"
 
 

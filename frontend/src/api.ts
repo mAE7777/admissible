@@ -44,6 +44,8 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(roster),
     }),
+  deleteRoster: (sessionId: string) =>
+    requestJson<RosterStatus>(`/api/sessions/${sessionId}/roster`, { method: "DELETE" }),
   restore: (sessionId: string, text: string) =>
     requestJson<RestoreResult>(`/api/sessions/${sessionId}/restore`, {
       method: "POST",

@@ -177,6 +177,17 @@ async def put_roster(session_id: str, request: RosterUpload) -> RosterStatus:
         raise _error(422, "invalid_request", str(exc)) from exc
 
 
+@app.delete("/api/sessions/{session_id}/roster", response_model=RosterStatus)
+async def delete_roster(session_id: str) -> RosterStatus:
+    session = _session(session_id)
+    try:
+        session.require_ready()
+    except SessionStateError as exc:
+        raise _error(409, exc.reason, str(exc)) from exc
+    session.roster = ()
+    return RosterStatus(count=0)
+
+
 @app.post("/api/sessions/{session_id}/runs/{run_id}/causal", response_model=CausalResult)
 async def causal_test(session_id: str, run_id: str, request: CausalRequest) -> CausalResult:
     session = _session(session_id)
