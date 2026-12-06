@@ -252,13 +252,13 @@ class LocalVault:
         digest = self._digest(f"{label}:address", salt=salt)
         number = 100 + int.from_bytes(digest[:2], "big") % 9800
         street = self._choice(f"{label}:street", STREET_NAMES, salt=salt)
-        city = self._choice(f"{label}:city", PLACE_NAMES, offset=1, salt=salt)
-        state_match = re.search(r",\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?\s*$", original)
+        state_match = re.search(r"(?:,|[ \t])[ \t]*([A-Z]{2})[ \t]+\d{5}(?:-\d{4})?$", original, re.IGNORECASE)
         if state_match:
-            state = state_match.group(1)
+            city = self._choice(f"{label}:city", PLACE_NAMES, offset=1, salt=salt)
+            state = state_match.group(1).upper()
             zip_code = f"{10000 + int.from_bytes(digest[2:4], 'big') % 89999:05d}"
             return f"{number} {street}, {city}, {state} {zip_code}"
-        return f"{number} {street}, {city}"
+        return f"{number} {street}"
 
     def _organization(self, label: str, original: str, *, salt: int = 0) -> str:
         prefix = self._choice(f"{label}:organization", ORGANIZATION_PREFIXES, salt=salt)
@@ -278,7 +278,7 @@ class LocalVault:
     ) -> str:
         normalized_type = identifier_type.casefold() if identifier_type else None
         if normalized_type == "email" or EMAIL.fullmatch(original):
-            if subject_name is None:
+            if subject_name is None or salt:
                 subject_name = self._person(label, salt=salt)
             local = f"{subject_name[0]}.{subject_name[1]}".casefold()
             return f"{local}@example.invalid"

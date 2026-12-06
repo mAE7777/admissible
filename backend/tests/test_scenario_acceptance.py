@@ -21,6 +21,7 @@ from scripts.scenario_acceptance import (  # noqa: E402
     RemoteBudget,
     UtilityJudgment,
     archive_superseded_result,
+    async_main,
     cache_is_current,
     case_fingerprint,
     load_corpus,
@@ -66,6 +67,25 @@ def test_case_fingerprint_covers_document_task_roster_and_expected_findings() ->
         ),
     ]
     assert all(case_fingerprint(variant) != baseline for variant in variants)
+
+
+@pytest.mark.asyncio
+async def test_live_scenario_cli_rejects_replaced_corpus_before_evaluation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    substitute = tmp_path / "scenario-acceptance-cases.json"
+    corpus = json.loads(DEFAULT_CASES.read_bytes())
+    corpus["scenarios"][0]["document"] += "\nThis text is not part of the committed fixture."
+    substitute.write_text(json.dumps(corpus), encoding="utf-8")
+
+    def unexpected_results_load(_path: Path) -> None:
+        pytest.fail("The scenario runner reached result handling with an unapproved corpus.")
+
+    monkeypatch.setattr(sys, "argv", ["scenario_acceptance.py", "sanity"])
+    monkeypatch.setattr("scripts.scenario_acceptance.DEFAULT_CASES", substitute)
+    monkeypatch.setattr("scripts.scenario_acceptance.load_results", unexpected_results_load)
+    with pytest.raises(ValueError, match="restricted to the committed synthetic corpus"):
+        await async_main()
 
 
 def test_every_scenario_direct_identifier_is_a_local_confirmation_suggestion() -> None:
