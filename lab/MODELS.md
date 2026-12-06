@@ -1,7 +1,7 @@
 # Model cards: admissible local attacker ladder
 
 Two on-device attacker tiers. Inference runs on CPU only: L2 uses ONNX Runtime, L3 uses transformers.
-Weights are not in git. `python -m admissible_local.fetch DIR` downloads the `models-v0.1` prerelease
+Weights are not in git. `python -m admissible_local.fetch DIR` downloads the `models-v0.2` prerelease
 assets from `mAE7777/admissible` and checks their SHA-256 against `admissible_local/SHA256SUMS.json`.
 Point `ADMISSIBLE_MODEL_DIR` at `DIR`. Numbers below come from [`EVAL.md`](EVAL.md), with 95% intervals.
 
@@ -17,9 +17,9 @@ rank_roster(text, roster)   # -> LinkageResult(ranked=[(id, p)], anonymity_set_s
 |---|---|
 | Task | Tag quasi-identifying spans in a document that is already surrogated: `AWARD ROLE EVENT RANK DEMOGRAPHIC PLACE DATE HEALTH AMOUNT` |
 | Base | `microsoft/deberta-v3-xsmall` (22M backbone + 98M embeddings), token classification with BIO tags over the 9 kinds |
-| Training | 3,600 synthetic documents, 3 epochs, AdamW lr 5e-5, batch 8, trained on a T4 (277 s). The checkpoint and the 0.3 threshold were picked on `val` |
-| Held-out result | Relaxed F1 92.6 (unseen family) and 93.3 (unseen domains). Exact F1 66.4 and 85.4. Flags 0.2–1.4% of boilerplate sentences |
-| CPU cost | p50 26 ms, p95 32 ms, 315 MB peak RSS |
+| Training | 3,600 synthetic documents, 3 epochs, AdamW lr 5e-5, batch 8, trained on a T4 (176 s). The checkpoint and the 0.3 threshold were picked on `val` |
+| Held-out result | Relaxed F1 92.8 (unseen family) and 92.9 (unseen domains). Exact F1 66.7 and 85.3. Flags 0.1–1.4% of boilerplate sentences |
+| CPU cost | p50 28 ms, p95 38 ms, 360 MB peak RSS (repeat runs: p50 27–31 ms, 311–316 MB) |
 | Runtime | Dynamic int8 ONNX, 256-token windows with overlap, BIO decoding to code-point spans, score = mean tag probability |
 | Output | Spans for the parts of the text that single the person out. Names, emails and phones are not tagged: the substitution stage already handles them |
 
@@ -49,24 +49,23 @@ and the ten benchmark-smoke clue lists.
 | Stage 1 | Attribute-overlap z-score plus `BAAI/bge-small-en-v1.5` cosine z-score (int8 ONNX). Orders all N candidates |
 | Stage 2 | `Qwen/Qwen2.5-0.5B-Instruct` scores the top 8 in one forward pass: the option-letter logits A–H after a chat prompt, softmaxed. The rest of the roster shares ε = 0.01 of mass, in retrieval order. ε is the miss rate of stage 1 on `val` |
 | Anonymity set | exp(entropy) of the final distribution, an effective count of plausible candidates |
-| Adapter | LoRA r16/α32 on q,k,v,o projections, merged into the released weights. Candidates stay in retrieval order during training. CUDA fp16 autocast on a T4: 3,600 training rosters, 1 epoch, lr 2e-4, gradient accumulation 8, 20 min. Kept because it beat zero-shot on `val` (77.1% vs 65.4% top-1) |
-| Held-out result | Test top-1 80.5% vs 74.0% for attribute overlap (+6.5 pp [1.8, 11.0]), top-5 98.0%, ECE 0.034 |
-| CPU cost | p50 1.72 s and p95 1.87 s per roster, 3.7 GB peak RSS |
+| Adapter | LoRA r16/α32 on q,k,v,o projections, merged into the released weights. Candidates stay in retrieval order during training. CUDA fp16 autocast on a T4: 3,600 training rosters, 1 epoch, lr 2e-4, gradient accumulation 8, 20 min. Kept because it beat the shuffled-order adapter and zero-shot on `val` (80.8% vs 71.2% and 66.7% top-1) |
+| Held-out result | Test top-1 79.2% vs 74.0% for attribute overlap (+5.2 pp [1.0, 9.5]); top-5 97.0% vs 97.5% (no gain); ECE 0.117 |
+| CPU cost | p50 1.43 s and p95 1.66 s per roster, 3.8 GB peak RSS (repeat runs: p50 1.68–1.75 s) |
 
 **Data.** Each synthetic roster holds 8–32 records:
 - **Subject and near neighbours:** all are mutations of one unseen prototype, each differing on 1–3 attributes.
   The subject is therefore not the roster medoid.
 - **Strangers:** fresh personas from the same domain.
 
-Ground truth is the subject id plus the exact anonymity set: every record consistent with every mention in the
-document. The real check (R3) uses the five scenario rosters, both the closed-world four-person version and the
+Ground truth is the subject id plus the exact anonymity set: every record whose shown attributes are consistent
+with every mention in the document. Profile-style rosters show event dates to the month, so the label uses month precision there. The real check (R3) uses the five scenario rosters, both the closed-world four-person version and the
 64-person population version. Their archived GPT-5.6 ranks are shown next to the local ranks.
 
 **Limits.**
 - Synthetic rosters reward literal attribute matches, which is where the overlap baseline is strong.
-- Without the adapter, the LM is worse than overlap. The historical shuffled-order ablation is unverified; see [EVAL.md](EVAL.md).
+- Without the adapter, the LM is worse than overlap. The shuffled-order adapter reaches 76.5% test top-1, not significantly above overlap.
 - The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 12th.
-- Profile-style rosters (30%) show the event as year-month only. The true anonymity set can still exclude a neighbour whose event falls on a different day of the same month, so the 'top-1 inside the true anonymity set' metric is slightly strict for those rosters.
 - Real rosters are tiny: 5 scenarios.
 - CPU latency is seconds per roster: `rank_roster` is a batch audit tool, not an interactive one.
 - The ranking says which record fits the document best. It does not prove that a real attacker could find that
