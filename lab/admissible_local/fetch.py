@@ -10,10 +10,11 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-GITHUB = "https://github.com/mAE7777/admissible/releases/download/models-v0.1/"
+RELEASE = "models-v0.2"
+GITHUB = f"https://github.com/mAE7777/admissible/releases/download/{RELEASE}/"
 ASSETS = {
-    "l2": "admissible-l2-v0.1.tar.gz",
-    "l3": "admissible-l3-v0.1.tar.gz",
+    "l2": "admissible-l2-v0.2.tar.gz",
+    "l3": "admissible-l3-v0.2.tar.gz",
 }
 
 

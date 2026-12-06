@@ -20,7 +20,7 @@ def test_verifies_extracted_files_and_detects_replaced_files(
         {"l2": {"l2/model.onnx": hashlib.sha256(content).hexdigest()}},
         {integrity.ASSETS["l2"]: archive},
     ))
-    assert integrity.verified_model_version("l2") == f"models-v0.1/sha256:{archive}"
+    assert integrity.verified_model_version("l2") == f"models-v0.2/sha256:{archive}"
     model.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="checksum"):
         integrity.verified_model_version("l2")

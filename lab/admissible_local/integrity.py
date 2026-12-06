@@ -7,10 +7,9 @@ from functools import cache
 from pathlib import Path
 
 from . import model_dir
-from .fetch import ASSETS
+from .fetch import ASSETS, RELEASE
 
-RELEASE = "models-v0.1"
-FILE_MANIFEST = "MODEL_FILES_V0_1.json"
+FILE_MANIFEST = "MODEL_FILES_V0_2.json"
 
 
 @cache

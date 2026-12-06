@@ -11,7 +11,7 @@ from admissible.main import app, controller
 from admissible.models import AttackResult, PatchProposal, SanitizedEnvelope
 from admissible.tiers import TierUnavailable
 
-MODEL_VERSION = "models-v0.1/sha256:" + "a" * 64
+MODEL_VERSION = "models-v0.2/sha256:" + "a" * 64
 
 
 def _fake_lab(monkeypatch: pytest.MonkeyPatch, **methods: object) -> None:

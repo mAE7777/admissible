@@ -1,7 +1,7 @@
 """Pack models/ into release tarballs under dist/ and record their checksums for the fetch script.
 
 The selected L3 LoRA adapter is merged into the base weights so inference needs no peft.
-    uv run python scripts/package_release.py && gh release create models-v0.1 --prerelease dist/*.tar.gz
+    uv run python scripts/package_release.py && gh release create models-v0.2 --prerelease dist/*.tar.gz
 """
 
 from __future__ import annotations

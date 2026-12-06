@@ -34,7 +34,7 @@ def test_repackaged_model_files_match_gate_manifest(tmp_path, monkeypatch):
                 with tarfile.open(archive) as tar:
                     tar.extractall(installed, filter="data")
                 assert (installed / tier / "weights").read_bytes() == revision
-                assert integrity.verified_model_version(tier) == f"models-v0.1/sha256:{sha256(archive)}"
+                assert integrity.verified_model_version(tier) == f"models-v0.2/sha256:{sha256(archive)}"
     finally:
         integrity._manifest.cache_clear()
 
