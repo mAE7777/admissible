@@ -27,13 +27,15 @@ def _port_status(port: int) -> str:
 
 
 def _signing_key_status() -> dict[str, str]:
+    if os.name != "posix":
+        return {"status": "unsupported"}
     path = _key_path()
     try:
         metadata = path.stat()
         mode = oct(stat.S_IMODE(metadata.st_mode))
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != 32:
             return {"status": "invalid"}
-        if os.name == "posix" and metadata.st_mode & 0o077:
+        if metadata.st_mode & 0o077:
             return {"status": "insecure_permissions", "permissions": mode}
         public_key = _key(path, create=False).public_key().public_bytes_raw()
     except FileNotFoundError:

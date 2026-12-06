@@ -15,6 +15,11 @@ from pydantic import BaseModel
 from admissible.models import ReleaseClaims, ReleaseReceipt
 
 
+class ReceiptPlatformUnsupported(OSError):
+    def __init__(self) -> None:
+        super().__init__("Receipt signing is supported on macOS and Linux only.")
+
+
 def _canonical(value: object) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
@@ -35,12 +40,14 @@ def _key_path() -> Path:
 def _read_key(path: Path) -> Ed25519PrivateKey:
     with path.open("rb") as handle:
         mode = os.fstat(handle.fileno()).st_mode
-        if not stat.S_ISREG(mode) or (os.name == "posix" and mode & 0o077):
+        if not stat.S_ISREG(mode) or mode & 0o077:
             raise PermissionError("The signing key must be a private regular file.")
         return Ed25519PrivateKey.from_private_bytes(handle.read(33))
 
 
 def _key(path: Path, *, create: bool) -> Ed25519PrivateKey:
+    if os.name != "posix":
+        raise ReceiptPlatformUnsupported
     try:
         return _read_key(path)
     except FileNotFoundError:

@@ -85,20 +85,31 @@ def test_signing_holds_if_private_key_permissions_are_insecure(tmp_path: Path, m
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Simulates Windows mode bits on POSIX")
-def test_non_posix_mode_bits_do_not_block_signing_or_verification(
+def test_non_posix_refuses_signing_key_and_holds_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     event = _terminal()
     receipt = ReleaseReceipt.model_validate(event["receipt"])
     key = tmp_path / "receipt.ed25519"
-    key.chmod(0o666)
+    absent = tmp_path / "must-not-create" / "receipt.ed25519"
     with monkeypatch.context() as platform:
-        platform.setattr(receipts, "_key_path", lambda: key)
-        platform.setattr(doctor, "_key_path", lambda: key)
         platform.setattr(os, "name", "nt")
-        signed = receipts.sign_receipt(receipt.claims)
-        verified = verify_receipt(receipt_json(signed))
+        with pytest.raises(receipts.ReceiptPlatformUnsupported, match="macOS and Linux only"):
+            receipts._key(key, create=False)
+        with pytest.raises(receipts.ReceiptPlatformUnsupported, match="macOS and Linux only"):
+            receipts._key(absent, create=True)
         diagnostic = doctor._signing_key_status()
+    assert not absent.parent.exists()
+    assert diagnostic["status"] == "unsupported"
 
-    assert verified == receipt
-    assert diagnostic["status"] == "ready"
+    def unsupported_sign(claims: receipts.ReleaseClaims) -> ReleaseReceipt:
+        with monkeypatch.context() as platform:
+            platform.setattr(receipts, "_key_path", lambda: key)
+            platform.setattr(os, "name", "nt")
+            return receipts.sign_receipt(claims)
+
+    assert verify_receipt(receipt_json(receipt)) == receipt
+    monkeypatch.setattr("admissible.controller.sign_receipt", unsupported_sign)
+    held = _terminal()
+    assert (held["phase"], held["reason"], held["receipt"]) == ("run_blocked", "receipt_unavailable", None)
+    assert "macOS and Linux only" in str(held["detail"])

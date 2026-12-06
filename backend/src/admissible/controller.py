@@ -36,7 +36,7 @@ from admissible.privacy import (
     sha256_text,
     tokenizable_specifics,
 )
-from admissible.receipts import sign_receipt
+from admissible.receipts import ReceiptPlatformUnsupported, sign_receipt
 from admissible.services.attacker import (
     Attacker,
     AttackerProtocolError,
@@ -150,11 +150,13 @@ class Controller:
                         if event.phase == "run_passed" and self.tiers is not None:
                             try:
                                 event = await self._sign_clearance(session, event)
-                            except (OSError, ValueError):
+                            except (OSError, ValueError) as exc:
                                 session.vault = vault
                                 terminal = True
                                 event = self._blocked(
-                                    session, run_id, "receipt_unavailable", "Could not sign the release receipt.",
+                                    session, run_id, "receipt_unavailable",
+                                    str(exc) if isinstance(exc, ReceiptPlatformUnsupported)
+                                    else "Could not sign the release receipt.",
                                 )
                                 run_finished(run_id, event)
                                 yield event

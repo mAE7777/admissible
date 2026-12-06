@@ -59,7 +59,7 @@ uvx --from . admissible mcp
 ```
 
 - **CLI:** exit `0` prints JSON with `cleared_text` and `receipt`; `2` is a hold with a reason and no cleared text; `1` is an error. The subject must match a local suggestion. Add `--roster people.csv` (columns `identity`, optional `profile`) or a JSON array with those keys. Only `--allow-remote` enables L4.
-- **Receipt:** save the JSON `receipt` and the exact cleared UTF-8 bytes (no added newline), or download both from the UI. Ed25519 binds the candidate hash, policy and tier versions, outcomes, and limits to the local signing key. Without `--candidate`, verification authenticates the receipt only. Keep the signing key private and retain it to verify older receipts.
+- **Receipt:** signing is supported on macOS and Linux only. On non-POSIX platforms, release holds without a receipt. Save the JSON `receipt` and the exact cleared UTF-8 bytes (no added newline), or download both from the UI. Ed25519 binds the candidate hash, policy and tier versions, outcomes, and limits to the local signing key. Without `--candidate`, verification authenticates the receipt only. Keep the signing key private and retain it to verify older receipts.
 - **MCP:** launch the command above in a trusted local stdio client. Tools are `check`, `restore`, and `verify`. Restore uses the cleared session ID in the same process. The server cannot control what your MCP client sends to its model.
 - **Readiness:** `uvx --from . admissible doctor` reports installed tiers, the configured loopback Ollama model and digest, key presence, port, and signing-key status as JSON. Exits: `0` ready, `2` degraded, `1` blocked.
 
