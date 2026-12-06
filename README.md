@@ -7,12 +7,7 @@ replaces that person's name and other direct identifiers, such as emails, phone 
 ID numbers, and organizations, with natural stand-ins it can reverse. The working copy is checked
 locally first. You can optionally authorize GPT-5.6 to test the copy for contextual clues.
 
-The remote model cannot edit anything. Local code checks each guess against the real identity and
-each quoted clue against the text. Only then does admissible rewrite the quoted passage with a local
-model, and it changes nothing else. A GPT-5.6 clearance requires the person to be absent from the
-top five guesses both in discovery and in a separate holdout. Every clearance names the checks
-that passed, not a guarantee of anonymity. You can copy out only cleared text. When the AI's answer comes back, admissible puts
-the real names back on your machine.
+A clearance names the checks that passed; it is not a guarantee of anonymity.
 
 So far, test documents clear against an attacker that reads only the text. When the attacker could
 also search the web and match outside records, it identified the person in every test document, and
@@ -81,37 +76,14 @@ The optional roster is an object with `format` and `text`. A cleared check retur
 persisted. Use a local client that does not send raw tool arguments or restored output to a
 cloud model; the stdio server cannot control what its client shares.
 
-## Local code decides every change
-
-The remote model has no authority over your document. It makes claims, and local code checks each
-claim before any text changes. The rules are code, not prompts:
-
-- The guessed identity must match the confirmed name or one of its exact aliases (`identity_rank`).
-  A wrong guess is shown and discarded. It changes nothing.
-- Every quoted clue must match exactly one passage in the text (`ground_quote`). A quote that is
-  missing or appears more than once is rejected, so an invented or paraphrased clue can never drive
-  an edit.
-- Edits stay inside the matched passage. `apply_exact_patch` is the only code path that changes the
-  text, and any local patch whose `old_text` does not match that passage exactly is thrown out.
-- A patch that would lose a confirmed stand-in, a fact you marked as must-keep, or a fact the task
-  depends on is rejected.
-- If an edit makes the person easier to identify, admissible goes back to the best version the
-  attacker has already tested.
-- One attacker call is reserved for the final attempt and is never spent during editing.
-
 ## Why does a privacy tool talk to OpenAI at all?
 
 Local checks do not establish whether a remote model can infer the subject from background knowledge.
 Opting in adds that test; it does not turn the clearance into an anonymity guarantee.
 
-Only sanitized text crosses the boundary. Your raw text, the real identities, the table of
-stand-ins, your task, and the restored output never leave your machine. The attacker is fixed to
-GPT-5.6 and never falls back to another model. If it is unavailable, returns a different model,
-refuses, or produces unusable evidence, admissible stops instead of quietly weakening the test.
-admissible never sends anything to the AI you want to use. You copy the cleared text across
-yourself.
-
-See [contracts.md](contracts.md) for the full trust boundary.
+If you opt in, the working copy goes to GPT-5.6 before clearance. It may still contain identifying
+clues. Admissible does not send the cleared copy to your downstream AI; you decide whether and
+where to share it. See [trust boundaries](contracts.md) before changing model or evaluation integrations.
 
 ## Results so far
 
@@ -242,9 +214,8 @@ uv run ruff check backend/src backend/tests backend/scripts hatch_build.py
 uv run mypy backend/src
 ```
 
-GitHub Actions builds the frontend and wheel and runs tests, Ruff, mypy, and schema drift checks.
-The live soak, preflight, benchmark, and scenario scripts are not CI jobs, because they
-need a local model or a paid API.
+Use the replay commands above for historical results. Fresh live evaluation needs a local model
+or a paid API.
 
 With the frontend built, start `uv run admissible serve` and run the browser checks from another terminal:
 
@@ -254,40 +225,11 @@ ADMISSIBLE_UI_URL=http://127.0.0.1:8787 uv run python evaluation/playwright_ui_c
 
 The verifier uses Chrome on PATH, or Playwright Chromium (`uv run playwright install chromium`).
 
-## Models
-
-Two models do the work. Qwen3.5 4B runs locally through Ollama and proposes edits, using structured
-output with thinking turned off. GPT-5.6 is the remote attacker. It uses medium reasoning for the
-attacks during editing and high reasoning for the final attempt. The evaluation scripts also use
-GPT-5.6 as a strict judge of answer quality, and those calls use only the committed synthetic and
-public test documents.
-
-## Project map
-
-```text
-backend/src/admissible/privacy.py           identity matching, clue matching, exact patching, and task-fact checks
-backend/src/admissible/vault.py             per-session stand-ins and exact restore
-backend/src/admissible/services/attacker.py the only GPT-5.6 client, which accepts sanitized text only
-backend/src/admissible/services/ollama.py   local Qwen model that proposes edits
-backend/src/admissible/controller.py        attack, clue check, edit, rollback, and verdict loop
-backend/src/admissible/main.py              FastAPI app on loopback
-frontend/src/                               React UI that shows each attack step
-backend/tests/                              controller and boundary regression tests
-evaluation/                                 synthetic test documents, raw results, and reports
-```
-
 ## Scope
 
-- English pasted text only. One protected person per session, kept in memory for one hour.
-- Exact alias matching. No fuzzy identity matching and no file upload.
-- No automatic sending to ChatGPT or any other assistant.
-- At most eight attacker calls per document, five in a normal run. The optional check of whether
-  one clue caused the guess uses two of those five.
+- The browser flow supports English pasted text and one protected person at a time.
 - No protection is promised against outside records, data brokers, an attacker who already has a
   short list of candidates, or future attackers.
-
-The benchmark and scenario scripts are the one exception to the sanitized-only rule. They work only
-on the committed synthetic and public test documents, and neither accepts a document you supply.
 
 ## License
 

@@ -70,6 +70,30 @@ def test_session_rejects_empty_and_oversized_documents() -> None:
         assert client.post("/api/sessions", json={"text": "x" * 12_001}).status_code == 422
 
 
+def test_document_limit_counts_unicode_code_points_after_normalization() -> None:
+    prefix = "Cafe\u0301\r\n"
+    text = prefix + "😀" * 11_995
+    with TestClient(app) as client:
+        accepted = client.post("/api/sessions", json={"text": text})
+        assert accepted.status_code == 200
+        assert accepted.json()["char_count"] == 12_000
+        assert accepted.json()["normalized_text"] == "Café\n" + "😀" * 11_995
+        assert client.post("/api/sessions", json={"text": text + "😀"}).status_code == 422
+
+
+def test_deleted_session_cannot_restore_or_reconfirm() -> None:
+    details = {"subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report"}
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": "Mara Voss wrote a report."})
+        base = f"/api/sessions/{created.json()['session_id']}"
+        confirmed = client.post(f"{base}/confirm", json=details)
+        restore = {"text": confirmed.json()["candidate"]["text"]}
+        assert client.post(f"{base}/restore", json=restore).json()["restored_text"] == "Mara Voss wrote a report."
+        assert client.delete(base).status_code == 204
+        assert client.post(f"{base}/restore", json=restore).status_code == 404
+        assert client.post(f"{base}/confirm", json=details).status_code == 404
+
+
 def test_session_confirmation_is_atomic_and_can_replace_an_existing_email_mapping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
