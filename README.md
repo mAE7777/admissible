@@ -33,6 +33,21 @@ Upload a roster as CSV with an `identity` header and optional `profile` column, 
 of objects with the same keys. Include the protected person. The roster stays on this device,
 and a supplied roster must be tested before the run can clear.
 
+A live clearance includes a signed release receipt in the terminal API event. Save the
+`receipt` object as JSON and run:
+
+```sh
+uv run --project backend admissible verify receipt.json --candidate cleared.txt
+```
+
+The signature binds the exact UTF-8 candidate hash, policy version, tier outcomes and versions,
+and run limits. It does not attest that the document is anonymous. Without `--candidate`, the
+command verifies the receipt but not a separate document. Verification trusts this installation's
+key, not a key supplied in the receipt. Keep the key private and retain it to verify older
+receipts. It is created on the first clearance at
+`${XDG_STATE_HOME:-$HOME/.local/state}/admissible/receipt.ed25519` unless `ADMISSIBLE_SIGNING_KEY`
+sets a different path.
+
 ## Local code decides every change
 
 The remote model has no authority over your document. It makes claims, and local code checks each

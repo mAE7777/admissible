@@ -77,11 +77,33 @@ export type ProtectedSubject = {
   aliases?: Array<string>;
 };
 
+export type ReceiptLimits = {
+  remote_attempts_max: number;
+  remote_attempts_used: number;
+  edits_max: number;
+  patches_per_attack_max: number;
+  per_pass_edit_percent_max: number;
+  cumulative_edit_percent_max: number;
+};
+
 export type RecordedRun = {
   slug: string;
   label: string;
   protected_subject: string;
   events: Array<TraceEvent>;
+};
+
+export type ReleaseClaims = {
+  version: "admissible-receipt.v1";
+  candidate_sha256: string;
+  policy_version: string;
+  tiers: Array<TierOutcome>;
+  limits: ReceiptLimits;
+};
+
+export type ReleaseReceipt = {
+  claims: ReleaseClaims;
+  signature: string;
 };
 
 export type RestoreResult = {
@@ -145,8 +167,9 @@ export type TraceEvent = {
   patch: PatchProposal | null;
   utility: UtilityLedger | null;
   conflicting_facts: Array<string>;
-  reason: "invalid_request" | "not_found" | "not_confirmed" | "session_busy" | "already_run" | "remote_consent_required" | "attacker_unavailable" | "attacker_error" | "privacy_regression" | "holdout_reidentified" | "unusable_evidence" | "task_conflict" | "edit_limit" | "call_limit" | "no_valid_edit" | "internal_error" | "cleared" | "local_risk" | "tier_unavailable" | null;
+  reason: "invalid_request" | "not_found" | "not_confirmed" | "session_busy" | "already_run" | "remote_consent_required" | "attacker_unavailable" | "attacker_error" | "privacy_regression" | "holdout_reidentified" | "unusable_evidence" | "task_conflict" | "edit_limit" | "call_limit" | "no_valid_edit" | "internal_error" | "cleared" | "local_risk" | "tier_unavailable" | "receipt_unavailable" | null;
   tiers: Array<TierOutcome>;
+  receipt: ReleaseReceipt | null;
   calls_used: number;
   timestamp: string;
 };

@@ -43,7 +43,10 @@
 - `GroundedEvidence`: canonical quote, code-point and UTF-16 offsets, and `grounded | missing | ambiguous`.
 - `PatchProposal`: exact old span and replacement plus optional exact proper-entity values to substitute; full-document rewrites are invalid.
 - `UtilityLedger`: surrogate/pin integrity, normalized edit ratios, and heuristic warnings.
-- `TraceEvent`: immutable `live | recorded` mode, phase, candidate hash, sanitized payload, prompt/schema/model versions, and timestamp.
+- `TraceEvent`: immutable `live | recorded` mode, phase, candidate hash, sanitized payload, prompt/schema/model versions, and timestamp. A live clearance includes a `ReleaseReceipt`.
+- `ReleaseReceipt`: Ed25519 signature (lowercase hex) over UTF-8 JSON claims with sorted keys, no
+  insignificant whitespace, and no ASCII escaping. The claims contain the exact candidate's
+  SHA-256, policy and tier versions, outcomes, and limits; they contain no document or roster text.
 - `RestoreResult`: restored text and missing, duplicated, mutated, or unknown-surrogate diagnostics.
 
 ## Controller invariants

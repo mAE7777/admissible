@@ -15,6 +15,8 @@ from admissible.models import (
     GroundedEvidence,
     PatchProposal,
     ReasonCode,
+    ReceiptLimits,
+    ReleaseClaims,
     SanitizedCandidate,
     SanitizedEnvelope,
     TierOutcome,
@@ -22,6 +24,8 @@ from admissible.models import (
     UtilityLedger,
 )
 from admissible.privacy import (
+    MAX_CUMULATIVE_EDIT_RATIO,
+    MAX_PER_PASS_EDIT_RATIO,
     apply_exact_patch,
     candidate_from_text,
     check_utility,
@@ -31,6 +35,7 @@ from admissible.privacy import (
     sha256_text,
     tokenizable_specifics,
 )
+from admissible.receipts import sign_receipt
 from admissible.services.attacker import (
     Attacker,
     AttackerProtocolError,
@@ -138,6 +143,16 @@ class Controller:
             async with aclosing(self._run_policy(session, run_id)) as events:
                 async for event in events:
                     if event.phase in ("run_passed", "run_blocked"):
+                        if event.phase == "run_passed" and self.tiers is not None:
+                            try:
+                                event = await self._sign_clearance(session, event)
+                            except (OSError, ValueError):
+                                session.vault = vault
+                                terminal = True
+                                yield self._blocked(
+                                    session, run_id, "receipt_unavailable", "Could not sign the release receipt.",
+                                )
+                                return
                         if event.candidate is not None:
                             session.vault.retain_candidate(event.candidate.text)
                             session.candidate = event.candidate
@@ -161,6 +176,26 @@ class Controller:
                 session.causal_base_ranks.clear()
             session.phase = SessionPhase.FINISHED if terminal else SessionPhase.READY
             session.touch()
+
+    @staticmethod
+    async def _sign_clearance(session: Session, event: TraceEvent) -> TraceEvent:
+        if event.candidate is None or not event.tiers or any(tier.status == "hold" for tier in event.tiers):
+            raise ValueError("Receipt requires a scoped clearance.")
+        claims = ReleaseClaims(
+            version="admissible-receipt.v1",
+            candidate_sha256=event.candidate.sha256,
+            policy_version=CONTROLLER_PROTOCOL_VERSION,
+            tiers=event.tiers,
+            limits=ReceiptLimits(
+                remote_attempts_max=MAX_CALLS,
+                remote_attempts_used=session.remote_attempts,
+                edits_max=MAX_EDITS,
+                patches_per_attack_max=MAX_PATCHES_PER_ATTACK,
+                per_pass_edit_percent_max=round(100 * MAX_PER_PASS_EDIT_RATIO),
+                cumulative_edit_percent_max=round(100 * MAX_CUMULATIVE_EDIT_RATIO),
+            ),
+        )
+        return event.model_copy(update={"receipt": await asyncio.to_thread(sign_receipt, claims)})
 
     @staticmethod
     def _blocked(session: Session, run_id: str, reason: ReasonCode, detail: str) -> TraceEvent:

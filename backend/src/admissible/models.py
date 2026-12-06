@@ -140,7 +140,7 @@ ReasonCode = Literal[
     "invalid_request", "not_found", "not_confirmed", "session_busy", "already_run",
     "remote_consent_required", "attacker_unavailable", "attacker_error", "privacy_regression",
     "holdout_reidentified", "unusable_evidence", "task_conflict", "edit_limit", "call_limit",
-    "no_valid_edit", "internal_error", "cleared", "local_risk", "tier_unavailable",
+    "no_valid_edit", "internal_error", "cleared", "local_risk", "tier_unavailable", "receipt_unavailable",
 ]
 
 
@@ -170,6 +170,28 @@ class RosterStatus(StrictModel):
     count: int = Field(ge=0, le=1024)
 
 
+class ReceiptLimits(StrictModel):
+    remote_attempts_max: int
+    remote_attempts_used: int
+    edits_max: int
+    patches_per_attack_max: int
+    per_pass_edit_percent_max: int
+    cumulative_edit_percent_max: int
+
+
+class ReleaseClaims(StrictModel):
+    version: Literal["admissible-receipt.v1"]
+    candidate_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    policy_version: str
+    tiers: list[TierOutcome]
+    limits: ReceiptLimits
+
+
+class ReleaseReceipt(StrictModel):
+    claims: ReleaseClaims
+    signature: str = Field(pattern=r"^[0-9a-f]{128}$")
+
+
 class TraceEvent(StrictModel):
     event_id: str
     mode: Literal["live", "recorded"]
@@ -188,6 +210,7 @@ class TraceEvent(StrictModel):
     conflicting_facts: list[str] = Field(default_factory=list, max_length=10)
     reason: ReasonCode | None = None
     tiers: list[TierOutcome] = Field(default_factory=list)
+    receipt: ReleaseReceipt | None = None
     calls_used: int = Field(default=0, ge=0, le=8)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 

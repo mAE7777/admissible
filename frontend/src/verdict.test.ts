@@ -21,6 +21,7 @@ function event(overrides: Partial<TraceEvent>): TraceEvent {
     conflicting_facts: [],
     reason: null,
     tiers: [],
+    receipt: null,
     calls_used: 3,
     timestamp: "2026-07-17T00:00:00Z",
     ...overrides,
