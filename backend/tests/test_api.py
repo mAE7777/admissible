@@ -259,6 +259,46 @@ def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.Monk
             assert events[-1]["tiers"][2]["status"] == "hold"
 
 
+def test_rejected_local_proposal_does_not_skip_later_clues(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = "first regional director", "sole district manager"
+    attempted: list[str] = []
+
+    def detect_clues(text: str) -> list[tuple[int, int, str, float]]:
+        return [(text.index(clue), text.index(clue) + len(clue), "role", 0.99)
+                for clue in (first, second) if clue in text]
+
+    async def ready() -> bool:
+        return True
+
+    async def propose_patch(_text: str, quote: str, **_kwargs: object) -> PatchProposal:
+        attempted.append(quote)
+        if quote == first:
+            raise RuntimeError("Both bounded proposals were rejected")
+        return PatchProposal(old_text=quote, replacement="manager", rationale="Generalize the role.")
+
+    _fake_lab(monkeypatch, detect_clues=detect_clues)
+    monkeypatch.setattr(controller.anonymizer, "ready", ready)
+    monkeypatch.setattr(controller.anonymizer, "propose_patch", propose_patch)
+    with TestClient(app) as client:
+        text = f"Mara Voss served as the {first} and the {second} before writing and distributing the report."
+        session_id = client.post("/api/sessions", json={"text": text}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report",
+        }).status_code == 200
+        events = parse_sse_payload(client.post(f"{base}/runs").text)
+
+    assert attempted[:2] == [first, second]
+    assert [event["phase"] for event in events] == [
+        "patch_rejected", "patch_accepted", "patch_rejected", "run_blocked",
+    ]
+    accepted, held = events[1], events[-1]
+    assert accepted["phase"] == "patch_accepted"
+    assert second not in accepted["candidate"]["text"]
+    assert held["phase"] == "run_blocked"
+    assert held["tiers"][2]["findings"] == 1
+
+
 def test_requested_l4_missing_key_is_a_hold_not_a_local_clearance(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(controller.attacker, "_client", None)
     with TestClient(app) as client:

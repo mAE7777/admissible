@@ -334,7 +334,12 @@ class Controller:
                         patch.replacement, patch.tokenize_values,
                     )
                 except Exception:
-                    return
+                    yield _event(
+                        run_id=run_id, phase="patch_rejected", title="Local generalization skipped",
+                        detail="This clue could not be generalized locally.",
+                        status="info", calls=0, candidate=candidate, evidence=[grounded],
+                    ), candidate, outcomes, clues
+                    continue
                 proposed = apply_exact_patch(candidate.text, grounded, replacement)
                 utility = check_utility(
                     previous=candidate.text, proposed=proposed, original_sanitized=session.original_sanitized,
