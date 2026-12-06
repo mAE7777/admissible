@@ -64,7 +64,10 @@ with every mention in the document. Profile-style rosters show event dates to th
 
 **Limits.**
 - Synthetic rosters reward literal attribute matches, which is where the overlap baseline is strong.
-- Without the adapter, the LM is worse than overlap. The shuffled-order adapter reaches 76.5% test top-1, not significantly above overlap.
+- Zero-shot Qwen scores 60.8% test top-1. Fine-tuning with shuffled candidate order reaches 76.5%, vs 79.2% with the
+  released adapter. Its gain over overlap (+2.5 pp [-2.8, 7.5]) is about half the released adapter's point-estimate
+  gain, with an interval that includes zero. Both adapters train on correct answer labels; this tests candidate order,
+  not the effect of the labels.
 - The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 12th.
 - Real rosters are tiny: 5 scenarios.
 - CPU latency is seconds per roster: `rank_roster` is a batch audit tool, not an interactive one.

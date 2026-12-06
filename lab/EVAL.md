@@ -26,10 +26,12 @@ LoRA adapters from the same seeds. Every number below is from that v0.2 run.
   L3 does not beat overlap on top-5 (97.0% vs 97.5%).
 - **L3 without an adapter does not beat overlap.** Zero-shot Qwen gets 60.8% top-1 and retrieval alone gets 66.0%.
   The paired differences are -13.2 pp and -8.0 pp.
-- **Shuffled-order LoRA, now verified, is close to the kept adapter.** Retrained with its own adapter and scored
-  with its SHA-256 in every row, it gets 76.5% top-1 on test, +2.5 pp [-2.8, 7.5] over overlap (not significant),
-  and 71.2% on val against 80.8% for the order-preserving adapter. v0.1 reported 17.8% test top-1 from rows with no
-  adapter provenance; those rows cannot be tied to any adapter and are superseded.
+- **Fine-tuning improves on zero-shot even when candidate order is shuffled.** The verified shuffled-order adapter
+  gets 76.5% test top-1 vs 79.2% for the order-preserving adapter. Its paired difference **vs overlap** is
+  +2.5 pp [-2.8, 7.5], about half the kept adapter's point-estimate gain (+5.2 pp), with an interval that includes zero.
+  This is consistent with learning the task format. Both runs use the correct answer labels, so the ablation does not
+  isolate their contribution. On val, shuffled scores 71.2% vs 80.8% for order-preserving. The v0.1 shuffled result
+  (17.8% test top-1) lacked adapter provenance and is superseded.
 - **Synthetic rosters do not leak the subject.** `docfree` ranks rosters without reading the document. It gets
   20.8% top-1 against 5% expected by chance.
 - **The real roster check (R3) cannot tell methods apart.** Every method, `docfree` included, puts the subject first

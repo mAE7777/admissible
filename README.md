@@ -49,6 +49,8 @@ The raw document, task, roster, vault, and restore operation stay local in the p
 | **Lab · [L2 clues](lab/EVAL.md)** | Held-out relaxed F1 **92.8 / 92.9** vs rules **32.1 / 41.0** (family / domain). CPU p50/p95 **28 / 38 ms**, **360 MB** peak RSS. | On real documents, L2 recalled **88.0%** of GPT-5.6-quoted sentences but flagged **31.5%** of unquoted sentences; it over-flags contracts and boilerplate. |
 | **Lab · [L3 roster linkage](lab/EVAL.md)** | LoRA top-1 **79.2% [75.0, 82.9]** vs overlap **74.0% [69.5, 78.1]**, paired **+5.2 pp [1.0, 9.5]**; top-5 **97.0% vs 97.5%** (no gain). Anonymity-set Spearman **0.48 vs 0.25**. CPU p50/p95 **1.43 / 1.66 s**, **3.8 GB** peak RSS. | Adapter order chosen after seeing an earlier run's test results; the synthetic roster generator was rebuilt. Real 64-person rosters leak structure and cannot rank methods. |
 
+L3 fine-tuning with shuffled candidate order still reaches **76.5%** top-1 (vs **60.8%** zero-shot). Its gain over overlap, **+2.5 pp [-2.8, 7.5]**, is about half the released adapter's point-estimate gain, with an interval that includes zero. Both adapters use correct answer labels, so this does not isolate the labels' contribution.
+
 The next question is whether local models can catch linkage before egress without holding too many usable documents. See the [decision trail](docs/decisions.tsv) and [guidance ablation](evaluation/ablation/report.md).
 
 ## CLI, MCP and receipts
