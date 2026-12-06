@@ -4,6 +4,7 @@
 set -euo pipefail
 DEVICE="${DEVICE:-cpu}"
 uv sync --all-groups
+uv sync --project ../backend --frozen
 if [[ "$DEVICE" == cuda* ]]; then
   # The lockfile pins CPU torch; swap in the CUDA build and stop uv run from re-syncing it away.
   uv pip install --reinstall "torch==2.7.1" --index-url https://download.pytorch.org/whl/cu126
