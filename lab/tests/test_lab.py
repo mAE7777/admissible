@@ -65,6 +65,15 @@ def test_splits_hold_out_family_and_domain():
     assert {r["family"] for r in data["test_family"]} == {HELDOUT_FAMILY}
 
 
+def test_roster_does_not_leak_subject_without_the_document():
+    from train.l3_run import docfree_scores
+
+    rng = random.Random(5)
+    rows = [make_example(rng, "credit", "third", i) for i in range(200)]
+    hits = sum(r["roster"][int(np.argmax(docfree_scores(r["roster"])))]["id"] == r["subject_id"] for r in rows)
+    assert hits / len(rows) < 0.35
+
+
 def test_overlap_baseline_prefers_matching_record():
     roster = [
         {"id": "a", "city": "Tromsø", "occupation": "harbour pilot"},

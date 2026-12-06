@@ -104,7 +104,8 @@ def train(args) -> None:
         subj = next(i for i, c in enumerate(r["roster"]) if candidate_id(c, i) == r["subject_id"])
         if subj not in head:
             head[-1] = subj
-        rng.shuffle(head)
+        if args.order == "shuffle":
+            rng.shuffle(head)
         options = [r["roster"][i] for i in head]
         ids = att.tokenizer(build_prompt(att.tokenizer, r["text"], options), return_tensors="pt").to(args.device)
         with torch.autocast("cuda", dtype=torch.float16, enabled=cuda):
@@ -129,6 +130,7 @@ def train(args) -> None:
                 "device": args.device,
                 "lr": args.lr,
                 "accum": args.accum,
+                "order": args.order,
                 "r": 16,
                 "alpha": 32,
                 "losses": losses,
@@ -203,6 +205,7 @@ def main() -> None:
     t.add_argument("--accum", type=int, default=4)
     t.add_argument("--epochs", type=int, default=1)
     t.add_argument("--device", default="cpu")
+    t.add_argument("--order", choices=["retrieval", "shuffle"], default="retrieval")
     e = sub.add_parser("epsilon")
     e.add_argument("--adapter", action="store_true")
     r = sub.add_parser("rank")

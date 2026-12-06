@@ -229,7 +229,7 @@ def l3_row(rows: list[dict]) -> dict:
 
 def l3_metrics() -> dict:
     res: dict = {}
-    methods = ("overlap", "docfree", "retrieval", "zeroshot", "lora")
+    methods = ("overlap", "docfree", "retrieval", "zeroshot", "lora-shuffled", "lora")
     for split in ("val", *TESTS, "test", "real_closed", "real_pop"):
         res[split] = {}
         for m in methods:
@@ -240,7 +240,7 @@ def l3_metrics() -> dict:
                     res[split][m]["gpt56_rank"] = [r["gpt56_rank"] for r in rows]
     test = res["test"]
     base = [k == 1 for k in test["overlap"]["ranks"]]
-    for m in ("docfree", "retrieval", "zeroshot", "lora"):
+    for m in ("docfree", "retrieval", "zeroshot", "lora-shuffled", "lora"):
         if m in test:
             cur = [k == 1 for k in test[m]["ranks"]]
             diff = [a - b for a, b in zip(cur, base, strict=True)]

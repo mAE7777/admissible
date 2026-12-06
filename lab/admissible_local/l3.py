@@ -69,7 +69,7 @@ def overlap_scores(text: str, roster: list[dict]) -> np.ndarray:
 
 
 def focus(text: str, max_chars: int = 2400) -> str:
-    """Drop boilerplate-looking header lines first, then truncate, keeping the LM prompt short."""
+    """Truncate the document to keep the LM prompt short."""
     if len(text) <= max_chars:
         return text
     return text[:max_chars]
