@@ -20,10 +20,10 @@ inference in a fresh process on the 2-vCPU VM. Reproduce everything with `DEVICE
 
 - **L3 without the adapter does not beat overlap.** Zero-shot Qwen gets 60.8% top-1 and retrieval alone gets 66.0%.
   The paired differences are -13.2 pp and -8.0 pp.
-- **The shuffled-order LoRA run failed.** The first LoRA run shuffled option order during training. It learned to
-  ignore position but not to read content, and ended near chance among 8 options: 12.5% on val. The
-  pre-registered val rule dropped it. The kept adapter is trained with candidates in retrieval order, so it learns
-  corrections on top of the retrieval prior. See Deviations.
+- **Shuffled-order LoRA (historical, unverified).** The tables retain the reported ablation (12.9% top-1 on val),
+  but the original adapter and provenance-bearing ranking rows are unavailable. The previous reproduction command
+  silently used base weights for this method, so it cannot verify those numbers. The corrected pipeline requires
+  the shuffled adapter and validates its SHA-256 in the ranking rows. See Deviations.
 - **Synthetic rosters no longer leak the subject.** `docfree` ranks rosters without reading the document. It gets
   20.8% top-1 against 5% expected by chance. An earlier generator built neighbours around the subject; the
   regenerated corpus builds them around a hidden prototype instead.

@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from admissible_local.l2 import ClueDetector  # noqa: E402
 from train.corpus import DOMAINS, KINDS  # noqa: E402
+from train.l3_artifacts import ADAPTER_BY_METHOD, adapter_path, adapter_sha256  # noqa: E402
 from train.metrics import bootstrap, span_counts, span_prf, wilson  # noqa: E402
 
 MODELS, RUNS = Path("models"), Path("runs")
@@ -172,7 +173,7 @@ def l2_metrics(detect) -> dict:
     return res
 
 
-def read_run(method: str, split: str, expected_ids: list[str]) -> list[dict]:
+def read_run(method: str, split: str, expected_ids: list[str], adapter_hashes: dict[str, str]) -> list[dict]:
     path = RUNS / f"l3_{method}_{split}.jsonl"
     if not path.is_file():
         raise FileNotFoundError(f"Missing preregistered L3 rankings: {path}")
@@ -180,6 +181,8 @@ def read_run(method: str, split: str, expected_ids: list[str]) -> list[dict]:
         rows = [json.loads(line) for line in handle]
     if not rows or [row["id"] for row in rows] != expected_ids:
         raise ValueError(f"Missing or out-of-order preregistered L3 rows: {path}")
+    if any(row.get("adapter_sha256") != adapter_hashes.get(method) for row in rows):
+        raise ValueError(f"L3 rows do not match the adapter for {method}: {path}")
     return rows
 
 
@@ -243,11 +246,12 @@ def l3_row(rows: list[dict]) -> dict:
 def l3_metrics() -> dict:
     res: dict = {}
     methods = ("overlap", "docfree", "retrieval", "zeroshot", "lora-shuffled", "lora")
+    adapter_hashes = {method: adapter_sha256(adapter_path(MODELS, method)) for method in ADAPTER_BY_METHOD}
     real_ids = [row["id"] for row in json.loads(Path("data/real.json").read_text())["R3"]]
     runs = {}
     for split in ("val", *TESTS, "real_closed", "real_pop"):
         ids = real_ids if split.startswith("real") else [row["id"] for row in load(split)]
-        runs[split] = {method: read_run(method, split, ids) for method in methods}
+        runs[split] = {method: read_run(method, split, ids, adapter_hashes) for method in methods}
     runs["test"] = {method: runs["test_family"][method] + runs["test_domain"][method] for method in methods}
     for split, rankings in runs.items():
         res[split] = {}

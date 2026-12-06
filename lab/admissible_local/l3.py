@@ -137,7 +137,9 @@ class LinkageAttacker:
     epsilon: float
 
     @classmethod
-    def load(cls, model_dir: Path, use_adapter: bool = True, device: str = "cpu") -> LinkageAttacker:
+    def load(
+        cls, model_dir: Path, use_adapter: bool = True, device: str = "cpu", *, adapter_dir: Path | None = None,
+    ) -> LinkageAttacker:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -147,10 +149,12 @@ class LinkageAttacker:
         dtype = torch.float16 if device.startswith("cuda") else torch.float32
         model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=dtype, local_files_only=True).to(device)
         adapter = model_dir / "l3" / "adapter"
-        if use_adapter and cfg.get("adapter") and adapter.exists():
+        if adapter_dir is None and use_adapter and cfg.get("adapter") and adapter.exists():
+            adapter_dir = adapter
+        if use_adapter and adapter_dir is not None:
             from peft import PeftModel
 
-            model = PeftModel.from_pretrained(model, adapter, local_files_only=True).merge_and_unload()
+            model = PeftModel.from_pretrained(model, adapter_dir, local_files_only=True).merge_and_unload()
         model.eval()
         emb_dir = model_dir / "l3" / "embedder"
         embedder = Embedder.load(emb_dir) if emb_dir.exists() else None

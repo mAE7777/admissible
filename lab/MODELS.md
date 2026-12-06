@@ -64,7 +64,7 @@ document. The real check (R3) uses the five scenario rosters, both the closed-wo
 
 **Limits.**
 - Synthetic rosters reward literal attribute matches, which is where the overlap baseline is strong.
-- Without the adapter, the LM is worse than overlap. Training with shuffled option order collapsed to chance.
+- Without the adapter, the LM is worse than overlap. The historical shuffled-order ablation is unverified; see [EVAL.md](EVAL.md).
 - The 64-person real rosters leak structure: the document-free probe ranks every subject first. One real subject is ranked 12th.
 - Profile-style rosters (30%) show the event as year-month only. The true anonymity set can still exclude a neighbour whose event falls on a different day of the same month, so the 'top-1 inside the true anonymity set' metric is slightly strict for those rosters.
 - Real rosters are tiny: 5 scenarios.

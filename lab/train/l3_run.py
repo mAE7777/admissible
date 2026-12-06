@@ -25,6 +25,7 @@ from admissible_local.l3 import (  # noqa: E402
     overlap_scores,
     retrieval_scores,
 )
+from train.l3_artifacts import ADAPTER_BY_METHOD, adapter_path, adapter_sha256  # noqa: E402
 
 MODELS = Path("models")
 TOP_K = 8
@@ -120,9 +121,10 @@ def train(args) -> None:
             opt.zero_grad()
         if step % 20 == 0:
             print(f"step {step} loss(avg20) {np.mean(losses[-20:]):.3f} {time.time() - t0:.0f}s", flush=True)
-    model.save_pretrained(MODELS / "l3" / "adapter")
+    method = "lora-shuffled" if args.order == "shuffle" else "lora"
+    model.save_pretrained(adapter_path(MODELS, method), safe_serialization=True)
     Path("runs").mkdir(exist_ok=True)
-    Path("runs/l3_train_log.json").write_text(
+    Path(f"runs/l3_{method}_train_log.json").write_text(
         json.dumps(
             {
                 "n": args.n,
@@ -153,8 +155,12 @@ def rank(args) -> None:
     if args.limit:
         rows = rows[: args.limit]
     att = None
-    if args.method in ("retrieval", "zeroshot", "lora", "lora-shuffled"):
-        att = LinkageAttacker.load(MODELS, use_adapter=args.method.startswith("lora"), device=args.device)
+    adapter = adapter_path(MODELS, args.method) if args.method in ADAPTER_BY_METHOD else None
+    digest = adapter_sha256(adapter) if adapter is not None else None
+    if args.method in ("retrieval", "zeroshot", *ADAPTER_BY_METHOD):
+        att = LinkageAttacker.load(
+            MODELS, use_adapter=adapter is not None, device=args.device, adapter_dir=adapter,
+        )
     out = Path("runs") / f"l3_{args.method}_{args.split}.jsonl"
     out.parent.mkdir(exist_ok=True)
     with out.open("w") as f:
@@ -187,6 +193,7 @@ def rank(args) -> None:
                         "n": len(ids),
                         "ranked": ranked,
                         "latency_s": time.perf_counter() - t,
+                        **({"adapter_sha256": digest} if digest is not None else {}),
                         **({"gpt56_rank": r["gpt56_rank"]} if "gpt56_rank" in r else {}),
                     }
                 )
