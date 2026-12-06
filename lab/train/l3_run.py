@@ -37,7 +37,7 @@ def load(split: str) -> list[dict]:
         return [
             {
                 "id": r["id"],
-                "text": r["text"],
+                "text": r["text"] if split == "real_closed" else r["population_text"],
                 "subject_id": r["subject_id"],
                 "anonymity_set": [r["subject_id"]],
                 "roster": r[key],

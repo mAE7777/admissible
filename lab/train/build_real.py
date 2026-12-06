@@ -31,6 +31,7 @@ def main() -> None:
             {
                 "id": case.scenario_id,
                 "text": text,
+                "population_text": res["final_sanitized_candidate"]["text"],
                 "subject_id": raw["protected_subject"]["canonical_identity"],
                 "closed_world": raw["auxiliary_roster"],
                 "population": pop,
