@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -29,6 +30,7 @@ from admissible.models import (
     SessionCreateRequest,
     SessionCreateResponse,
 )
+from admissible.operational_log import readiness
 from admissible.services.attacker import OpenAIAttacker
 from admissible.services.ollama import OllamaAnonymizer
 from admissible.sessions import Session, SessionStateError, SessionStore
@@ -113,8 +115,10 @@ def _session(session_id: str) -> Session:
 async def health() -> HealthResponse:
     ollama_ready = await anonymizer.ready()
     attacker_ready = attacker.ready
+    status: Literal["ready", "degraded"] = "ready" if ollama_ready and attacker_ready else "degraded"
+    readiness(status=status, ollama_ready=ollama_ready, openai_configured=attacker_ready)
     return HealthResponse(
-        status="ready" if ollama_ready and attacker_ready else "degraded",
+        status=status,
         ollama_ready=ollama_ready,
         ollama_model=anonymizer.model,
         attacker_ready=attacker_ready,

@@ -23,6 +23,7 @@ from admissible.models import (
     TraceEvent,
     UtilityLedger,
 )
+from admissible.operational_log import run_cancelled, run_finished, run_started
 from admissible.privacy import (
     MAX_CUMULATIVE_EDIT_RATIO,
     MAX_PER_PASS_EDIT_RATIO,
@@ -132,12 +133,15 @@ class Controller:
         try:
             session.require_ready()
         except SessionStateError as exc:
-            yield self._blocked(session, run_id, exc.reason, str(exc))
+            event = self._blocked(session, run_id, exc.reason, str(exc))
+            run_finished(run_id, event)
+            yield event
             return
 
         vault = deepcopy(session.vault)
         session.phase = SessionPhase.RUNNING
         session.last_run_id = run_id
+        run_started(run_id, remote_consent=session.remote_consent)
         terminal = False
         try:
             async with aclosing(self._run_policy(session, run_id)) as events:
@@ -149,26 +153,34 @@ class Controller:
                             except (OSError, ValueError):
                                 session.vault = vault
                                 terminal = True
-                                yield self._blocked(
+                                event = self._blocked(
                                     session, run_id, "receipt_unavailable", "Could not sign the release receipt.",
                                 )
+                                run_finished(run_id, event)
+                                yield event
                                 return
                         if event.candidate is not None:
                             session.vault.retain_candidate(event.candidate.text)
                             session.candidate = event.candidate
                         terminal = True
+                        run_finished(run_id, event)
                         yield event
                         return
                     yield event
                 terminal = True
                 session.vault = vault
-                yield self._blocked(session, run_id, "internal_error", "Verification ended without a verdict.")
+                event = self._blocked(session, run_id, "internal_error", "Verification ended without a verdict.")
+                run_finished(run_id, event)
+                yield event
         except Exception:
             session.vault = vault
             terminal = True
-            yield self._blocked(session, run_id, "internal_error", "Verification stopped unexpectedly.")
+            event = self._blocked(session, run_id, "internal_error", "Verification stopped unexpectedly.")
+            run_finished(run_id, event)
+            yield event
         finally:
             if not terminal:
+                run_cancelled(run_id)
                 session.vault = vault
                 session.last_run_id = None
                 session.last_evidence = []

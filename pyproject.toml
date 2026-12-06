@@ -21,6 +21,7 @@ admissible = "admissible.cli:main"
 
 [dependency-groups]
 dev = [
+  "httpx2",
   "mypy>=1.19,<2",
   "playwright>=1.55,<2",
   "pytest>=9,<10",

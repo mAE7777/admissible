@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Never
 
+from admissible.operational_log import configure
 from admissible.receipts import verify_receipt
+
+DEFAULT_PORT = 8787
 
 
 class CLIParser(argparse.ArgumentParser):
@@ -70,13 +74,22 @@ def main() -> int:
     check.add_argument("--roster", type=Path)
     check.add_argument("--allow-remote", action="store_true")
     serve = commands.add_parser("serve", help="serve the built UI and API on loopback")
-    serve.add_argument("--port", type=int, default=8787)
+    serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    doctor = commands.add_parser("doctor", help="report local readiness as JSON")
+    doctor.add_argument("--port", type=int, default=DEFAULT_PORT)
     commands.add_parser("mcp", help="run the Admissible MCP server over stdio")
     args = parser.parse_args()
+    configure()
     if args.command == "verify":
         return verify_file(args.receipt, args.candidate)
     if args.command == "check":
         return check_file(args.file, args.subject, args.task, args.roster, args.allow_remote)
+    if args.command == "doctor":
+        from admissible.doctor import diagnose
+
+        report, status = asyncio.run(diagnose(args.port))
+        print(json.dumps(report))
+        return status
     if args.command == "serve":
         from admissible.serve import serve as run_server
 

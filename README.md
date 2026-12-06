@@ -178,6 +178,14 @@ pnpm dev
 
 If `corepack` is unavailable, install pnpm 10.17 directly and skip the two `corepack` lines.
 
+`uv run admissible doctor [--port 8787]` prints a JSON readiness report. It checks the
+OpenAI key's presence (not validity), the configured loopback Ollama model and its digest, L1–L3
+using a built-in synthetic document, the listen port, and the signing key's permissions and
+public fingerprint. Exit codes: 0 fully ready, 2 degraded (local checks can still work),
+1 blocked. The signing key is created on the first clearance, not by the diagnostic.
+The installed CLI, MCP server and same-origin server emit local JSON lifecycle logs on stderr,
+separate from CLI results and MCP messages. Logs omit document, task, roster and model output.
+
 Open <http://127.0.0.1:5173>. Without an OpenAI key and Ollama, the two status lights in the top bar
 stay off and `/api/health` reports `degraded`. The app still runs. Choose **Watch the gate clear a
 document** for a recorded run that clears, or **Watch the gate hold a document** for a recorded run
