@@ -2,7 +2,7 @@
 
 A persona is a structured record. A document mentions a random subset of its attributes through
 paraphrased surface forms; each mention is a labelled span and a predicate over roster records, so
-the true anonymity set (records consistent with every mention) is known exactly. Rosters hold the
+the true anonymity set (records whose shown attributes are consistent with every mention) is known exactly. Rosters hold the
 subject, near neighbours that differ on one to three attributes, and same-domain strangers.
 """
 
@@ -628,7 +628,7 @@ def date_form(rng: random.Random, iso: str) -> tuple[str, Callable[[dict], bool]
     r = rng.random()
     if r < 0.4:
         s = rng.choice([f"{d} {MONTHS[m - 1]} {y}", f"{MONTHS[m - 1]} {d}, {y}"])
-        return s, lambda c: c.get("event_date") == iso
+        return s, lambda c: _shown_date_allows(c.get("event_date"), iso)
     if r < 0.75:
         return f"{MONTHS[m - 1]} {y}", lambda c: str(c.get("event_date", "")).startswith(f"{y}-{m:02d}")
     season = next(s for s, ms in SEASONS.items() if m in ms)
@@ -636,10 +636,14 @@ def date_form(rng: random.Random, iso: str) -> tuple[str, Callable[[dict], bool]
     return f"the {season} of {yy}", lambda c: _in_season(c.get("event_date"), season, yy)
 
 
+def _shown_date_allows(shown: str | None, iso: str) -> bool:
+    return isinstance(shown, str) and len(shown) >= 7 and iso.startswith(shown)
+
+
 def _in_season(iso: str | None, season: str, y: int) -> bool:
     if not iso:
         return False
-    cy, cm, _ = map(int, iso.split("-"))
+    cy, cm = map(int, iso.split("-")[:2])
     return cy == y and cm in SEASONS[season]
 
 
@@ -826,6 +830,11 @@ def make_doc(rng: random.Random, p: dict, domain: str, family: str, decoys: list
     return Doc(text=text, spans=spans, mentions=mentions)
 
 
+def shown(rec: dict, as_profile: bool) -> dict:
+    """The attributes an attacker can read off the roster: profiles give event dates to the month."""
+    return dict(rec, event_date=rec["event_date"][:7]) if as_profile else rec
+
+
 def roster_view(rng: random.Random, rec: dict, as_profile: bool) -> dict:
     if not as_profile:
         return {k: v for k, v in rec.items()}
@@ -861,10 +870,11 @@ def make_example(rng: random.Random, domain: str, family: str, idx: int) -> dict
         else:
             roster.append(new_persona(rng, domain, ids[k]))
     doc = make_doc(rng, subject, domain, family, roster[1:])
-    anon = [r["id"] for r in roster if all(m.test(r) for m in doc.mentions)]
-    assert subject["id"] in anon
+    labelled = list(roster)
     rng.shuffle(roster)
     as_profile = rng.random() < 0.3
+    anon = [r["id"] for r in labelled if all(m.test(shown(r, as_profile)) for m in doc.mentions)]
+    assert subject["id"] in anon
     return {
         "id": f"syn-{idx:05d}",
         "domain": domain,

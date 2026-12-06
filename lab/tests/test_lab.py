@@ -8,7 +8,7 @@ import pytest
 import admissible_local as al
 from admissible_local.l2 import ClueSpan, bio_labels, decode, windows
 from admissible_local.l3 import LinkageAttacker, candidate_id, overlap_scores
-from train.corpus import HELDOUT_DOMAINS, HELDOUT_FAMILY, KINDS, build, make_example
+from train.corpus import HELDOUT_DOMAINS, HELDOUT_FAMILY, KINDS, build, date_form, make_example, shown
 from train.metrics import match, span_prf, wilson
 
 LABELS = bio_labels(KINDS)
@@ -54,6 +54,15 @@ def test_corpus_spans_ground_truth_and_identity():
         ids = [candidate_id(r, k) for k, r in enumerate(ex["roster"])]
         assert ex["subject_id"] in ids and ex["subject_id"] in ex["anonymity_set"]
         assert set(ex["anonymity_set"]) <= set(ids) and len(set(ids)) == len(ids)
+
+
+def test_profile_rosters_label_exact_day_mentions_at_month_precision():
+    subject, same_month = {"event_date": "2021-03-14"}, {"event_date": "2021-03-02"}
+    other_month = {"event_date": "2021-04-14"}
+    text, test = next(f for f in (date_form(random.Random(k), "2021-03-14") for k in range(50)) if "14" in f[0])
+    assert text in ("14 March 2021", "March 14, 2021")
+    assert test(shown(subject, False)) and not test(shown(same_month, False))
+    assert test(shown(subject, True)) and test(shown(same_month, True)) and not test(shown(other_month, True))
 
 
 def test_splits_hold_out_family_and_domain():
