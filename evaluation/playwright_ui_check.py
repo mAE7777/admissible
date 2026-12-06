@@ -394,7 +394,7 @@ def main() -> int:
         if roster_removed.value.json() != {"count": 0}:
             failures.append("live hold: revised run did not remove the roster")
         live_heading.wait_for()
-        page.get_by_role("listitem").filter(has_text="L3 supplied-roster linkage (skipped)").wait_for()
+        page.get_by_role("listitem").filter(has_text="L3 supplied-roster linkage").get_by_text("skipped").wait_for()
 
         report["journeys"]["focusAndAxe"] = {  # type: ignore[index]
             "reviewFocused": review_focus,
@@ -410,12 +410,17 @@ def main() -> int:
         page.get_by_label("Sensitive document").fill(emoji_input)
         stored = page.get_by_label("Sensitive document").input_value()
         counter = page.locator("#document-character-count").inner_text()
+        limit_error = page.get_by_role("alert").inner_text()
+        advance_disabled = page.get_by_role("button", name="Find identifiers").is_disabled()
+        page.screenshot(path=SCREENSHOTS / "document-over-limit-desktop.png", full_page=True)
         report["journeys"]["unicodeLimit"] = {  # type: ignore[index]
             "storedCodePoints": len(stored),
             "counter": counter,
+            "error": limit_error,
+            "advanceDisabled": advance_disabled,
         }
-        if len(stored) != 12_000 or "12,000 / 12,000" not in counter:
-            failures.append("unicode-limit: browser UI did not enforce 12,000 code points")
+        if stored != emoji_input or "12,001 / 12,000" not in counter or not advance_disabled:
+            failures.append("unicode-limit: oversized input was not preserved and blocked")
         context.close()
         browser.close()
 

@@ -1,6 +1,6 @@
 import { useRef, type Dispatch, type SetStateAction } from "react";
 import { replacedValueMentions } from "./mentions";
-import { codePointLength, limitCodePoints, MAX_DOCUMENT_CODEPOINTS } from "./text";
+import { documentCodePointLength, MAX_DOCUMENT_CODEPOINTS } from "./text";
 import type { Health, SanitizedCandidate, SessionDraft } from "./types";
 
 const SAMPLE = `CONFIDENTIAL: biographical review (internal working copy, do not distribute)
@@ -22,7 +22,8 @@ export function LandingStep({ draftText, setDraftText, busy, prepareDocument, lo
   prepareDocument: () => void;
   loadRecorded: (slug: "harbor" | "task-conflict") => void;
 }) {
-  const draftCodePoints = codePointLength(draftText);
+  const draftCodePoints = documentCodePointLength(draftText);
+  const overLimit = draftCodePoints > MAX_DOCUMENT_CODEPOINTS;
   return (
   <div className="paste-stage">
     <p className="landing-thesis">
@@ -33,10 +34,11 @@ export function LandingStep({ draftText, setDraftText, busy, prepareDocument, lo
     <textarea
       className="document-input"
       value={draftText}
-      onChange={(event) => setDraftText(limitCodePoints(event.target.value))}
+      onChange={(event) => setDraftText(event.target.value)}
       placeholder="Paste a document. Nothing is uploaded when you paste."
       aria-label="Sensitive document"
-      aria-describedby="document-character-count"
+      aria-invalid={overLimit || undefined}
+      aria-describedby={overLimit ? "document-character-count document-limit-error" : "document-character-count"}
     />
     <div className="input-footer">
       <span id="document-character-count">
@@ -46,8 +48,13 @@ export function LandingStep({ draftText, setDraftText, busy, prepareDocument, lo
         Paste a sample document
       </button>
     </div>
+    {overLimit && (
+      <p id="document-limit-error" className="error-banner" role="alert">
+        Shorten the document to {MAX_DOCUMENT_CODEPOINTS.toLocaleString()} characters or fewer to continue.
+      </p>
+    )}
     <div className="primary-row">
-      <button className="primary-button" disabled={!draftText.trim() || busy} onClick={prepareDocument}>
+      <button className="primary-button" disabled={!draftText.trim() || overLimit || busy} onClick={prepareDocument}>
         {busy ? "Finding identifiers…" : "Find identifiers"}
       </button>
       <button className="secondary-button" disabled={busy} onClick={() => loadRecorded("harbor")}>
