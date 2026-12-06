@@ -421,6 +421,11 @@ h1[tabindex]:focus-visible {
   border-color: var(--danger);
 }
 
+.verdict-refused .secondary-button {
+  color: inherit;
+  border-color: currentColor;
+}
+
 .verdict-mark {
   align-self: start;
   font-family: Georgia, "Times New Roman", serif;

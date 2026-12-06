@@ -362,6 +362,40 @@ def main() -> int:
         page.get_by_text("Signed on this device.", exact=False).wait_for()
         journey_axe["live"] = axe_findings(page)
         page.screenshot(path=SCREENSHOTS / "verdict-live-desktop.png", full_page=True)
+
+        page.get_by_role("button", name="admissible — Start over").click()
+        page.get_by_role("button", name="Paste a sample document").click()
+        page.get_by_role("button", name="Find identifiers").click()
+        task_field.fill("Summarize the publication and preserve its date.")
+        seal_button.click()
+        page.locator('input[type="file"]').set_input_files({
+            "name": "test-roster.csv",
+            "mimeType": "text/csv",
+            "buffer": b"identity,profile\nAlan Turing,synthetic roster entry",
+        })
+        local_button.click()
+        revise_button = page.get_by_role("button", name="Revise task and requirements")
+        revise_button.wait_for()
+        journey_axe["liveHold"] = axe_findings(page)
+        revise_contrast = [
+            finding for finding in contrast_findings(page)
+            if finding["text"] == "Revise task and requirements"
+        ]
+        if revise_contrast:
+            failures.append(f"live hold: revise button has insufficient contrast: {revise_contrast}")
+        page.screenshot(path=SCREENSHOTS / "verdict-live-hold-desktop.png", full_page=True)
+        revise_button.click()
+        seal_button.click()
+        page.get_by_role("button", name="Remove roster").click()
+        with page.expect_response(lambda response: (
+            response.url.endswith("/roster") and response.request.method == "DELETE"
+        )) as roster_removed:
+            local_button.click()
+        if roster_removed.value.json() != {"count": 0}:
+            failures.append("live hold: revised run did not remove the roster")
+        live_heading.wait_for()
+        page.get_by_role("listitem").filter(has_text="L3 supplied-roster linkage (skipped)").wait_for()
+
         report["journeys"]["focusAndAxe"] = {  # type: ignore[index]
             "reviewFocused": review_focus,
             "readyFocused": ready_focus,
