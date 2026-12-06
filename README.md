@@ -221,11 +221,13 @@ pnpm dev
 1. Paste an English document of at most 12,000 Unicode code points and choose **Find identifiers**.
 2. Enter the AI task you want to perform. Confirm the person to protect, their exact aliases, the
    identifier suggestions, and any facts that must stay unchanged.
-3. Choose **Create private working copy**, then **Test who GPT-5.6 can identify**.
-4. Watch each guess, quoted clue, local edit, fact check, and repeat attack.
-5. If the document clears, choose **Copy tested text** and paste it into your AI yourself. A refused
-   document has no copy button.
-6. Paste the AI's answer back and choose **Restore real values**. Restoring is local and exact.
+3. Choose **Create private working copy**, then **Test on this device**. If you opted in, the
+   button instead offers **Test locally and with GPT-5.6**.
+4. Read the verdict. A hold has no tested copy to share. If the task needs an identifying fact,
+   use **Revise task and requirements** before trying again.
+5. On clearance, **Copy tested text** for the downstream AI. Expand **View and verify receipt**
+   for the signed receipt and the exact text it binds. The detailed checks are optional.
+6. To restore replacements locally, expand **Restore real values in an AI response**.
 
 ## Test locally
 
@@ -243,6 +245,14 @@ uv run mypy backend/src
 GitHub Actions builds the frontend and wheel and runs tests, Ruff, mypy, and schema drift checks.
 The live soak, preflight, benchmark, and scenario scripts are not CI jobs, because they
 need a local model or a paid API.
+
+With the frontend built, start `uv run admissible serve` and run the browser checks from another terminal:
+
+```sh
+ADMISSIBLE_UI_URL=http://127.0.0.1:8787 uv run python evaluation/playwright_ui_check.py
+```
+
+The verifier uses Chrome on PATH, or Playwright Chromium (`uv run playwright install chromium`).
 
 ## Models
 

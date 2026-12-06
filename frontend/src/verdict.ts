@@ -1,6 +1,6 @@
 import type { TraceEvent } from "./types";
 
-const tierNames = {
+export const tierNames = {
   L0: "L0 identifier rules",
   L1: "L1 local named-entity recognition",
   L2: "L2 local clue detection",

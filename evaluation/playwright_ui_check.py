@@ -11,6 +11,7 @@ from playwright.sync_api import Page, sync_playwright
 BASE_URL = os.getenv("ADMISSIBLE_UI_URL", "http://127.0.0.1:5173")
 SCREENSHOTS = Path(os.getenv("ADMISSIBLE_SCREENSHOTS") or Path(__file__).with_name("screenshots"))
 LANDING = "The gate between your sensitive documents and the AI you want to use."
+AXE = Path(__file__).resolve().parents[1] / "frontend" / "node_modules" / "axe-core" / "axe.min.js"
 VIEWPORTS = {
     "mobile": {"width": 375, "height": 667},
     "tablet": {"width": 768, "height": 1024},
@@ -158,7 +159,22 @@ def ax_summary(page: Page) -> dict[str, object]:
     }
 
 
+def axe_findings(page: Page) -> list[dict[str, object]]:
+    if not page.evaluate("Boolean(window.axe)"):
+        page.add_script_tag(path=AXE)
+    return page.evaluate("""async () => {
+      const result = await axe.run({ runOnly: {
+        type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
+      } });
+      return result.violations.map(({ id, impact, nodes }) => ({
+        id, impact, targets: nodes.map(({ target }) => target),
+      }));
+    }""")
+
+
 def main() -> int:
+    if not AXE.is_file():
+        raise SystemExit("axe-core is missing. Run pnpm install --frozen-lockfile first.")
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     report: dict[str, object] = {"viewports": {}, "journeys": {}, "failures": []}
     failures: list[str] = report["failures"]  # type: ignore[assignment]
@@ -193,7 +209,8 @@ def main() -> int:
             landing_metrics = page_metrics(page)
             landing_contrast = contrast_findings(page)
             landing_ax = ax_summary(page)
-            focus = focus_trace(page) if name == "mobile" else []
+            focus = focus_trace(page, steps=5) if name == "mobile" else []
+            axes = {"landing": axe_findings(page)}
             page.screenshot(path=SCREENSHOTS / f"landing-{name}.png", full_page=True)
 
             page.get_by_role("button", name="Watch the gate clear a document").click()
@@ -203,9 +220,12 @@ def main() -> int:
             passed_metrics = page_metrics(page)
             passed_contrast = contrast_findings(page)
             passed_text = page.locator("body").inner_text()
+            axes["clear"] = axe_findings(page)
+            page.get_by_role("heading", name="Check scope").wait_for()
+            page.get_by_text("Recorded examples do not have a signed receipt.").wait_for()
             page.screenshot(path=SCREENSHOTS / f"verdict-passed-{name}.png", full_page=True)
 
-            page.get_by_role("button", name="Start over").click()
+            page.get_by_role("button", name="admissible — Start over").click()
             page.get_by_role("heading", name=LANDING).wait_for()
             page.get_by_role("button", name="Watch the gate hold a document").click()
             page.get_by_role(
@@ -214,6 +234,10 @@ def main() -> int:
             refusal_metrics = page_metrics(page)
             refusal_contrast = contrast_findings(page)
             refusal_text = page.locator("body").inner_text()
+            axes["hold"] = axe_findings(page)
+            page.get_by_role("heading", name="What you can do next").wait_for()
+            if page.get_by_role("button", name="Copy tested text").count() or page.locator(".paper-copy").count():
+                failures.append(f"{name}: hold exposed a working copy")
             page.screenshot(path=SCREENSHOTS / f"verdict-refusal-{name}.png", full_page=True)
 
             mobile_small_targets = []
@@ -234,6 +258,7 @@ def main() -> int:
                 },
                 "ax": landing_ax,
                 "focus": focus,
+                "axe": axes,
                 "mobileSmallTargets": mobile_small_targets,
             }
             if (
@@ -254,6 +279,16 @@ def main() -> int:
                 failures.append(f"{name} refusal verdict: WCAG text contrast failures")
             if mobile_small_targets:
                 failures.append("mobile: interactive targets smaller than 44x44")
+            if any(axes.values()):
+                failures.append(f"{name}: axe violations")
+            if focus and (
+                [row["name"] for row in focus] != [
+                    "admissible — Start over", "Sensitive document", "Paste a sample document",
+                    "Watch the gate clear a document", "Watch the gate hold a document",
+                ]
+                or any(not row["focusVisible"] or row["outlineStyle"] == "none" for row in focus)
+            ):
+                failures.append(f"{name}: landing focus order or indicator failed")
             if "won the a regional" in passed_text:
                 failures.append(f"{name}: recorded grammar corruption returned")
             refusal_expectations = [
@@ -261,6 +296,7 @@ def main() -> int:
                 "someone holding matching external records or web data could still re-identify the subject",
                 "The gate does not trade away the facts your task depends on",
                 "the only pediatric perfusionist at Redvale Community Hospital",
+                "Change the downstream task so it does not need the identifying fact",
             ]
             for expectation in refusal_expectations:
                 if expectation.lower() not in refusal_text.lower():
@@ -269,21 +305,33 @@ def main() -> int:
 
         context = browser.new_context(viewport=VIEWPORTS["desktop"], reduced_motion="reduce")
         page = context.new_page()
-        journey_requests: list[str] = []
-        page.on("request", lambda request: journey_requests.append(request.url))
+        page.on("request", lambda request: all_requests.append(request.url))
+        page.on("pageerror", lambda error: all_page_errors.append(str(error)))
+        page.on("response", lambda response: failed_responses.append({
+            "status": response.status, "url": response.url,
+        }) if response.status >= 400 else None)
         page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
         page.get_by_role("button", name="Paste a sample document").click()
         page.get_by_role("button", name="Find identifiers").click()
         seal_button = page.get_by_role("button", name="Create private working copy")
         seal_button.wait_for()
+        def expect_focus() -> bool:
+            page.wait_for_function("document.activeElement === document.querySelector('h1')")
+            return True
+        page.get_by_role("heading", name="Choose what Admissible may replace.").wait_for()
+        review_focus = expect_focus()
+        journey_axe = {"review": axe_findings(page)}
         task_field = page.get_by_label("What do you want the AI to do? required · stays local")
         task_required = seal_button.is_disabled()
-        task_field.fill("Summarize the project while preserving the award and teaching role.")
+        task_field.fill("Summarize the publication and preserve its date.")
         task_enabled_seal = seal_button.is_enabled()
         page.screenshot(path=SCREENSHOTS / "review-task-desktop.png", full_page=True)
         review_subject = page.get_by_label("Protected subject").input_value()
         seal_button.click()
-        page.get_by_role("button", name="Test on this device").wait_for()
+        local_button = page.get_by_role("button", name="Test on this device")
+        local_button.wait_for()
+        ready_focus = expect_focus()
+        journey_axe["ready"] = axe_findings(page)
         candidate = page.locator(".paper-copy").inner_text()
         page.screenshot(path=SCREENSHOTS / "ready-desktop.png", full_page=True)
         report["journeys"]["prepareAndSeal"] = {  # type: ignore[index]
@@ -304,6 +352,25 @@ def main() -> int:
         ):
             failures.append("prepare-and-seal: candidate privacy boundary failed")
 
+        local_button.click()
+        live_heading = page.get_by_role(
+            "heading", name="Cleared against the listed checks, not a guarantee of anonymity.",
+        )
+        live_heading.wait_for()
+        live_focus = expect_focus()
+        page.get_by_role("listitem").filter(has_text="L0 identifier rules").wait_for()
+        page.get_by_text("Signed on this device.", exact=False).wait_for()
+        journey_axe["live"] = axe_findings(page)
+        page.screenshot(path=SCREENSHOTS / "verdict-live-desktop.png", full_page=True)
+        report["journeys"]["focusAndAxe"] = {  # type: ignore[index]
+            "reviewFocused": review_focus,
+            "readyFocused": ready_focus,
+            "verdictFocused": live_focus,
+            "axe": journey_axe,
+        }
+        if not all((review_focus, ready_focus, live_focus)) or any(journey_axe.values()):
+            failures.append("live journey: focus or axe violations")
+
         page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
         emoji_input = "😀" * 12_001
         page.get_by_label("Sensitive document").fill(emoji_input)
@@ -318,12 +385,12 @@ def main() -> int:
         context.close()
         browser.close()
 
-    allowed_hosts = {"127.0.0.1", "localhost"}
+    origin = urlparse(BASE_URL).netloc
     unexpected_requests = sorted(
         {
             url
             for url in all_requests
-            if urlparse(url).scheme in {"http", "https", "ws", "wss"} and urlparse(url).hostname not in allowed_hosts
+            if urlparse(url).scheme in {"http", "https", "ws", "wss"} and urlparse(url).netloc != origin
         }
     )
     report["network"] = {
@@ -334,7 +401,7 @@ def main() -> int:
     report["consoleErrors"] = all_console_errors
     report["pageErrors"] = all_page_errors
     if unexpected_requests:
-        failures.append("network: unexpected non-loopback request")
+        failures.append("network: unexpected cross-origin request")
     if failed_responses:
         failures.append("network: failed HTTP response")
     if all_console_errors or all_page_errors:
