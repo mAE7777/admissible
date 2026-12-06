@@ -1,7 +1,7 @@
 [project]
 name = "admissible-local"
 version = "0.1.0"
-description = "On-device clue detector (L2) and roster linkage attacker (L3) for admissible"
+description = "Local clue detection and roster linkage models for Admissible"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "numpy>=2.1,<2.3",

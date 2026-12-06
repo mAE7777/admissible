@@ -1,7 +1,7 @@
-# Pre-registration: local attacker ladder (L2, L3)
+# Preregistered protocol for L2 and L3
 
-Committed before any model was trained. Numbers in `EVAL.md` are read against this file; any deviation is
-listed in `EVAL.md` under "Deviations".
+This protocol records the plan before training. Read the [evaluation results](EVAL.md) alongside the
+[deviations from this protocol](EVAL.md#deviations-from-the-pre-registration).
 
 ## Data and splits
 
