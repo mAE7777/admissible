@@ -35,7 +35,7 @@ def _key_path() -> Path:
 def _read_key(path: Path) -> Ed25519PrivateKey:
     with path.open("rb") as handle:
         mode = os.fstat(handle.fileno()).st_mode
-        if not stat.S_ISREG(mode) or mode & 0o077:
+        if not stat.S_ISREG(mode) or (os.name == "posix" and mode & 0o077):
             raise PermissionError("The signing key must be a private regular file.")
         return Ed25519PrivateKey.from_private_bytes(handle.read(33))
 
