@@ -27,6 +27,7 @@ async def test_remote_boundary_is_fixed_and_receives_only_sanitized_envelope() -
     responses = FakeResponses()
     client = SimpleNamespace(responses=responses)
     attacker = OpenAIAttacker(api_key="test")
+    assert attacker._client is not None and attacker._client.max_retries == 0
     attacker._client = client  # type: ignore[assignment]
     envelope = SanitizedEnvelope(
         candidate_text="[[CX_MFRGGZDFMZTWQ2LK_4d2c6a1f]] won a regional award.",

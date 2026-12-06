@@ -4,7 +4,9 @@ import json
 import os
 import re
 from collections import Counter
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -84,6 +86,12 @@ class LocalAnonymizer(Protocol):
     async def ready(self) -> bool: ...
 
 
+@dataclass(frozen=True)
+class OllamaReadiness:
+    status: Literal["ready", "missing_model", "invalid_endpoint", "unreachable", "invalid_response"]
+    digest: str | None = None
+
+
 class OllamaAnonymizer:
     def __init__(
         self,
@@ -92,18 +100,45 @@ class OllamaAnonymizer:
         timeout_seconds: float = 40.0,
     ) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434").rstrip("/")
+        try:
+            endpoint = urlsplit(self.base_url)
+            self.is_loopback = (
+                endpoint.scheme == "http"
+                and endpoint.hostname in {"127.0.0.1", "::1", "localhost"}
+                and endpoint.username is None
+                and endpoint.password is None
+                and not endpoint.query
+                and not endpoint.fragment
+                and (endpoint.port is None or endpoint.port > 0)
+            )
+        except ValueError:
+            self.is_loopback = False
         self.model = model or os.getenv("OLLAMA_MODEL") or "qwen3.5:4b"
         self.timeout_seconds = timeout_seconds
 
     async def ready(self) -> bool:
+        return (await self.readiness()).status == "ready"
+
+    async def readiness(self) -> OllamaReadiness:
+        if not self.is_loopback:
+            return OllamaReadiness("invalid_endpoint")
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 response = await client.get(f"{self.base_url}/api/tags")
                 response.raise_for_status()
-                names = {item["name"] for item in response.json().get("models", [])}
-                return self.model in names
-        except (httpx.HTTPError, KeyError, TypeError, ValueError):
-            return False
+                models = response.json()["models"]
+            if not isinstance(models, list) or any(not isinstance(item, dict) for item in models):
+                return OllamaReadiness("invalid_response")
+            for item in models:
+                if item.get("name") == self.model:
+                    digest = item.get("digest")
+                    digest = digest if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else None
+                    return OllamaReadiness("ready", digest)
+            return OllamaReadiness("missing_model")
+        except httpx.HTTPError:
+            return OllamaReadiness("unreachable")
+        except (KeyError, TypeError, ValueError):
+            return OllamaReadiness("invalid_response")
 
     async def propose_patch(
         self,
@@ -113,6 +148,8 @@ class OllamaAnonymizer:
         task: str = "",
         protected_facts: list[str] | None = None,
     ) -> PatchProposal:
+        if not self.is_loopback:
+            raise RuntimeError("The anonymizer must use a loopback Ollama endpoint.")
         del candidate  # The model receives only the grounded clue, never a rewriteable document.
         feedback = ""
         last_reason = "no valid response"
@@ -134,7 +171,7 @@ class OllamaAnonymizer:
             if sentence_clue
             else "Return only a short phrase that can replace EXACT_CLUE."
         )
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds, trust_env=False) as client:
             for _attempt in range(2):
                 prompt = (
                     f"{shape_instruction} Make a surgical privacy edit to ORIGINAL_CLUE while preserving the "
@@ -215,8 +252,7 @@ class OllamaAnonymizer:
                         rationale=rationale,
                     )
                 except httpx.HTTPStatusError as exc:
-                    detail = exc.response.text[:500]
-                    raise RuntimeError(f"Local anonymizer returned HTTP {exc.response.status_code}: {detail}") from exc
+                    raise RuntimeError(f"Local anonymizer returned HTTP {exc.response.status_code}.") from exc
                 except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
                     raise RuntimeError(f"Local anonymizer failed: {type(exc).__name__}") from exc
         raise RuntimeError(f"Local anonymizer could not produce a bounded replacement in two attempts: {last_reason}.")

@@ -4,12 +4,16 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from admissible.models import (
     ConfirmSessionRequest,
     ConfirmSessionResponse,
     IdentifierCandidate,
     ProtectedSubject,
+    ReasonCode,
+    RestoreResult,
+    RosterEntry,
     SanitizedCandidate,
     SessionCreateResponse,
 )
@@ -127,6 +131,20 @@ def _organization_spans(text: str) -> list[tuple[int, int, str]]:
     return list(dict.fromkeys(spans))
 
 
+class SessionPhase(StrEnum):
+    DRAFT = "draft"
+    READY = "ready"
+    RUNNING = "running"
+    FINISHED = "finished"
+    PROBING = "probing"
+
+
+class SessionStateError(ValueError):
+    def __init__(self, reason: ReasonCode, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 @dataclass
 class Session:
     session_id: str
@@ -148,9 +166,30 @@ class Session:
     causal_candidates: dict[str, SanitizedCandidate] = field(default_factory=dict)
     causal_base_ranks: dict[str, int] = field(default_factory=dict)
     attacker_calls_used: int = 0
+    remote_attempts: int = 0
+    phase: SessionPhase = SessionPhase.DRAFT
+    remote_consent: bool = False
+    roster: tuple[RosterEntry, ...] = ()
+
+    def require_idle(self) -> None:
+        if self.phase in (SessionPhase.RUNNING, SessionPhase.PROBING):
+            raise SessionStateError("session_busy", "Wait for the current operation to finish.")
+
+    def require_ready(self) -> None:
+        self.require_idle()
+        if self.phase == SessionPhase.DRAFT:
+            raise SessionStateError("not_confirmed", "Confirm the document before testing.")
+        if self.phase != SessionPhase.READY:
+            raise SessionStateError("already_run", "Confirm the document again before testing.")
 
     def touch(self) -> None:
         self.updated_at = time.monotonic()
+
+    def restore(self, text: str) -> RestoreResult:
+        self.require_idle()
+        if self.candidate is None:
+            raise SessionStateError("not_confirmed", "Confirm a document before restoring surrogates.")
+        return self.vault.restore(text)
 
 
 class SessionStore:
@@ -161,7 +200,10 @@ class SessionStore:
     def _purge(self) -> None:
         now = time.monotonic()
         expired = [
-            session_id for session_id, session in self._sessions.items() if now - session.updated_at > self.ttl_seconds
+            session_id
+            for session_id, session in self._sessions.items()
+            if now - session.updated_at > self.ttl_seconds
+            and session.phase not in (SessionPhase.RUNNING, SessionPhase.PROBING)
         ]
         for session_id in expired:
             del self._sessions[session_id]
@@ -197,6 +239,7 @@ class SessionStore:
 
     def confirm(self, session_id: str, request: ConfirmSessionRequest) -> ConfirmSessionResponse:
         session = self.get(session_id)
+        session.require_idle()
         if not english_scope_supported(session.raw_text) or not english_scope_supported(request.task):
             raise ValueError("Admissible currently supports English documents and tasks only.")
         aliases = [request.subject.canonical_identity, *request.subject.aliases]
@@ -218,9 +261,8 @@ class SessionStore:
         unsupported_ids = [value for value in request.identifiers if value not in session.suggested_identifiers]
         if unsupported_ids:
             raise ValueError("Confirmed identifiers must come from Admissible's local identifier suggestions.")
-        session.subject = request.subject
-        session.task = request.task
-        sanitized = session.vault.sanitize(
+        vault = LocalVault()
+        sanitized = vault.sanitize(
             session.raw_text,
             aliases,
             request.identifiers,
@@ -229,28 +271,41 @@ class SessionStore:
         missing_pins = [pin for pin in request.pins if pin not in sanitized]
         if missing_pins:
             raise ValueError("Pins must remain exact after identifier substitution.")
-        session.pins = request.pins
-        session.task_facts = []
-        session.original_sanitized = sanitized
-        session.candidate = candidate_from_text(
+        candidate = candidate_from_text(
             sanitized,
             original_text=sanitized,
             pass_number=0,
             parent_sha256=None,
-            restore_handles=session.vault.known_handles,
+            restore_handles=vault.known_handles,
         )
+        session.subject = request.subject
+        session.task = request.task
+        session.pins = request.pins
+        session.vault = vault
+        session.task_facts = []
+        session.original_sanitized = sanitized
+        session.candidate = candidate
+        session.last_run_id = None
+        session.last_evidence = []
+        session.causal_candidates = {}
+        session.causal_base_ranks = {}
+        session.attacker_calls_used = 0
+        session.remote_consent = request.allow_remote
+        session.phase = SessionPhase.READY
         return ConfirmSessionResponse(
             session_id=session_id,
-            candidate=session.candidate,
+            candidate=candidate,
             confirmed_identifiers=len(request.identifiers),
             confirmed_pins=len(request.pins),
         )
 
     def delete(self, session_id: str) -> None:
+        if (session := self._sessions.get(session_id)) is not None:
+            session.require_idle()
         self._sessions.pop(session_id, None)
 
 
-def suggest_identifiers(text: str) -> list[IdentifierCandidate]:
+def suggest_identifiers(text: str, *, limit: int | None = 100) -> list[IdentifierCandidate]:
     found: list[tuple[str, str, int, int]] = []
     for label, pattern in (
         ("Email", EMAIL),
@@ -281,4 +336,4 @@ def suggest_identifiers(text: str) -> list[IdentifierCandidate]:
                 occurrence_count=text.count(value),
             )
         )
-    return unique[:100]
+    return unique[:limit]

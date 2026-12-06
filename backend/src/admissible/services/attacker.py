@@ -53,7 +53,9 @@ class OpenAIAttacker:
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.timeout_seconds = timeout_seconds
         self.holdout_timeout_seconds = holdout_timeout_seconds
-        self._client = AsyncOpenAI(api_key=self.api_key, timeout=timeout_seconds) if self.api_key else None
+        self._client = (
+            AsyncOpenAI(api_key=self.api_key, timeout=timeout_seconds, max_retries=0) if self.api_key else None
+        )
 
     @property
     def ready(self) -> bool:

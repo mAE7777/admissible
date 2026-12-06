@@ -23,7 +23,11 @@ DIFFICULTIES: tuple[Difficulty, ...] = (
     "single_distinctive_clue",
     "aggregate_quasi_identifiers",
 )
-DEFAULT_CASES_PATH = Path(__file__).resolve().parents[3] / "evaluation" / "benchmark-smoke-cases.json"
+_INSTALLED_CASES = Path(__file__).with_name("benchmark-smoke-cases.json")
+DEFAULT_CASES_PATH = (
+    _INSTALLED_CASES if _INSTALLED_CASES.is_file()
+    else Path(__file__).resolve().parents[3] / "evaluation" / _INSTALLED_CASES.name
+)
 
 
 class BenchmarkCase(StrictModel):

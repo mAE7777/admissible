@@ -137,6 +137,8 @@ def run_cloak_condition(client: httpx.Client, case: BenchmarkCase) -> dict[str, 
                 "subject": case.protected_subject.model_dump(mode="json"),
                 "identifiers": case.direct_identifiers,
                 "pins": case.utility_pins,
+                "task": "Summarize the document while preserving the pinned facts.",
+                "allow_remote": True,
             },
         )
         confirmed.raise_for_status()
@@ -165,6 +167,19 @@ def run_cloak_condition(client: httpx.Client, case: BenchmarkCase) -> dict[str, 
             event_candidate = event.get("candidate")
             if isinstance(event_candidate, dict) and event_candidate.get("sha256") == final_hash:
                 final_attacks.append(attack)
+        if not final_attacks and final.get("phase") == "run_blocked" and any(
+            tier.get("tier") != "L4" and tier.get("status") == "hold" for tier in final.get("tiers", [])
+        ):
+            return {
+                "status": "local_hold",
+                "reidentified": None,
+                "rank": None,
+                "calls": max(int(event.get("calls_used", 0)) for event in events),
+                "final_phase": final["phase"],
+                "candidate_sha256": final_hash,
+                "controller_protocol_version": CONTROLLER_PROTOCOL_VERSION,
+                "trace_events": events,
+            }
         if not final_attacks:
             raise RuntimeError("No GPT-5.6 result scored the full loop's final candidate.")
         ranks = [
@@ -210,6 +225,8 @@ def wilson_interval(reidentified: int, total: int, z: float = 1.96) -> tuple[flo
 
 
 def _condition_cell(result: dict[str, Any] | None) -> str:
+    if result and result.get("status") == "local_hold":
+        return "Local hold; not scored by GPT-5.6"
     if not result or result.get("status") != "ok":
         return "not run"
     if result["reidentified"]:
@@ -226,7 +243,10 @@ def _rate_row(label: str, results: list[dict[str, Any]]) -> tuple[str, float]:
     return row, rate
 
 
-def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]) -> None:
+def write_report(
+    path: Path, cases: list[BenchmarkCase], results: dict[str, Any], *,
+    controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> None:
     case_results: dict[str, Any] = results["cases"]
     complete = all(
         case.case_id in case_results
@@ -234,6 +254,7 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
             condition_cache_is_current(
                 condition,
                 case_results[case.case_id].get("conditions", {}).get(condition),
+                controller_version=controller_version,
             )
             for condition in CONDITIONS
         )
@@ -260,6 +281,12 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
         for condition in case.get("conditions", {}).values()
     )
     execution_calls = int(results.get("execution_remote_calls", represented_calls))
+    scored_protocols: dict[str, int] = {}
+    for outcome in condition_results["cloak"]:
+        if outcome.get("status") == "ok":
+            version = outcome.get("controller_protocol_version") or "unknown"
+            scored_protocols[version] = scored_protocols.get(version, 0) + 1
+    mixed = bool(scored_protocols.keys() - {controller_version})
     returned_models = sorted(
         {
             model
@@ -270,14 +297,21 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
     )
     headline = (
         f"raw {rates['raw']:.0%} → naive redaction {rates['direct_identifier_only']:.0%} "
-        f"→ Admissible {rates['cloak']:.0%}"
+        f"→ Admissible {rates['cloak']:.0%}" + (" (mixed controller protocols)" if mixed else "")
     )
     lines = [
         "# Admissible benchmark smoke set",
         "",
         f"- Date: {datetime.now().astimezone().date().isoformat()}",
         f"- Status: **{'complete' if complete else 'partial'} reported smoke set**",
+        f"- Controller protocol{' targeted by this run' if mixed else ''}: `{controller_version}`",
         f"- Headline: **{headline}**",
+        *(
+            ["- Admissible scores by protocol: " + ", ".join(
+                f"`{version}`: {count} scored" for version, count in sorted(scored_protocols.items())
+            ) + ". Overall and breakdown rates are pooled, not a comparison of controller versions."]
+            if mixed else []
+        ),
         f"- Sample: {len(cases)} English synthetic cases; {qualified}/{len(cases)} raw-identifiable",
         f"- Attacker: fixed cross-family GPT-5.6 adapter; returned models: {', '.join(returned_models) or 'not run'}",
         f"- Final-condition remote calls represented: {represented_calls}",
@@ -308,7 +342,7 @@ def write_report(path: Path, cases: list[BenchmarkCase], results: dict[str, Any]
             "requires a separate high-effort holdout. Causal deepening is disabled."
         ),
         "",
-        "## Same-case controller change",
+        "## Historical same-case controller change",
         "",
         (
             "The pre-fix run on these exact fixtures and the same GPT-5.6 attacker was **raw 100% → naive 60% → "
@@ -470,12 +504,16 @@ def select_cases(mode: str, case_ids: list[str]) -> list[BenchmarkCase]:
     return [by_id[case_id] for case_id in selected_ids]
 
 
-def condition_cache_is_current(condition: Condition, result: object) -> bool:
-    if not isinstance(result, dict) or result.get("status") != "ok":
+def condition_cache_is_current(
+    condition: Condition, result: object, *, controller_version: str = CONTROLLER_PROTOCOL_VERSION,
+) -> bool:
+    if not isinstance(result, dict) or result.get("status") not in (
+        {"ok", "local_hold"} if condition == "cloak" else {"ok"}
+    ):
         return False
     if condition != "cloak":
         return True
-    return result.get("controller_protocol_version") == CONTROLLER_PROTOCOL_VERSION
+    return result.get("controller_protocol_version") == controller_version
 
 
 def main() -> int:
@@ -492,7 +530,7 @@ def main() -> int:
     selected = select_cases(args.mode, args.case_ids)
     results = load_results(args.results)
     budget = RemoteBudget(args.max_new_remote_calls)
-    cache_complete = not args.rerun_cloak and all(
+    cache_complete = not args.rerun_admissible and all(
         isinstance(results["cases"].get(case.case_id), dict)
         and results["cases"][case.case_id].get("case_fingerprint") == corpus_fingerprint(case)
         and all(
@@ -518,6 +556,8 @@ def main() -> int:
             )
         )
         return 0
+    if args.max_new_remote_calls == 0:
+        raise ValueError("No current benchmark cache for these cases; zero-call mode did not contact the service.")
 
     with httpx.Client(base_url=BASE_URL, timeout=240.0) as client:
         health = client.get("/api/health")
@@ -540,7 +580,7 @@ def main() -> int:
                 results["cases"][case.case_id] = case_cache
             conditions: dict[str, Any] = case_cache["conditions"]
             for condition in CONDITIONS:
-                force_cloak = args.rerun_cloak and condition == "cloak"
+                force_cloak = args.rerun_admissible and condition == "cloak"
                 if condition_cache_is_current(condition, conditions.get(condition)) and not force_cloak:
                     continue
                 maximum = 8 if condition == "cloak" else 1

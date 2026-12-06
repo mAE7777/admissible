@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from admissible.main import app
+from admissible.controller import parse_sse_payload
+from admissible.main import app, controller
+from admissible.models import AttackResult, SanitizedEnvelope
+from admissible.tiers import TierUnavailable
 
 
 def test_health_never_exposes_secrets() -> None:
@@ -64,6 +68,236 @@ def test_session_rejects_empty_and_oversized_documents() -> None:
     with TestClient(app) as client:
         assert client.post("/api/sessions", json={"text": "  "}).status_code == 422
         assert client.post("/api/sessions", json={"text": "x" * 12_001}).status_code == 422
+
+
+def test_document_limit_counts_unicode_code_points_after_normalization() -> None:
+    prefix = "Cafe\u0301\r\n"
+    text = prefix + "😀" * 11_995
+    with TestClient(app) as client:
+        accepted = client.post("/api/sessions", json={"text": text})
+        assert accepted.status_code == 200
+        assert accepted.json()["char_count"] == 12_000
+        assert accepted.json()["normalized_text"] == "Café\n" + "😀" * 11_995
+        assert client.post("/api/sessions", json={"text": text + "😀"}).status_code == 422
+
+
+def test_deleted_session_cannot_restore_or_reconfirm() -> None:
+    details = {"subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report"}
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": "Mara Voss wrote a report."})
+        base = f"/api/sessions/{created.json()['session_id']}"
+        confirmed = client.post(f"{base}/confirm", json=details)
+        restore = {"text": confirmed.json()["candidate"]["text"]}
+        assert client.post(f"{base}/restore", json=restore).json()["restored_text"] == "Mara Voss wrote a report."
+        assert client.delete(base).status_code == 204
+        assert client.post(f"{base}/restore", json=restore).status_code == 404
+        assert client.post(f"{base}/confirm", json=details).status_code == 404
+
+
+def test_confirmed_street_only_address_does_not_trigger_l0() -> None:
+    document = "Mara Voss sent the report from 123 Cedar Avenue for a quarterly review."
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": document}).json()
+        base = f"/api/sessions/{created['session_id']}"
+        address = next(item["value"] for item in created["identifier_candidates"] if item["label"] == "Address")
+        assert address == "123 Cedar Avenue"
+        confirmed = client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report", "identifiers": [address],
+        })
+        assert confirmed.status_code == 200
+        final = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        assert final["tiers"][0]["status"] == "pass"
+        assert final["phase"] == "run_passed"
+        assert address not in confirmed.json()["candidate"]["text"]
+
+
+def test_session_confirmation_is_atomic_and_can_replace_an_existing_email_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing() -> None:
+        raise TierUnavailable
+
+    monkeypatch.setattr("admissible.tiers._english_ner", missing)
+    monkeypatch.setattr("admissible.tiers._lab_module", missing)
+
+    async def unexpected_call(*_args: object) -> None:
+        pytest.fail("An offline run must not call either model service.")
+
+    monkeypatch.setattr(controller.attacker, "attack", unexpected_call)
+    monkeypatch.setattr(controller.anonymizer, "propose_patch", unexpected_call)
+    document = "Mara Voss wrote a report. Send questions to mara@example.invalid."
+    body = {
+        "subject": {"canonical_identity": "Mara Voss"},
+        "task": "Summarize the report",
+        "identifiers": ["mara@example.invalid"],
+    }
+    with TestClient(app) as client:
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/runs").headers["Admissible-Reason"] == "not_confirmed"
+        first = client.post(f"{base}/confirm", json=body)
+        assert first.status_code == 200
+        text = first.json()["candidate"]["text"]
+        denied = client.post(f"{base}/confirm", json={**body, "pins": ["mara@example.invalid"], "allow_remote": True})
+        assert denied.status_code == 422
+        assert client.post(f"{base}/restore", json={"text": text}).json()["restored_text"] == document
+        run = client.post(f"{base}/runs")
+        assert run.status_code == 200
+        events = parse_sse_payload(run.text)
+        assert [(event["phase"], event["reason"], event["calls_used"]) for event in events] == [
+            ("run_passed", "cleared", 0),
+        ]
+        assert [(item["tier"], item["status"]) for item in events[0]["tiers"]] == [
+            ("L0", "pass"), ("L1", "unavailable"), ("L2", "unavailable"),
+            ("L3", "skipped"), ("L4", "skipped"),
+        ]
+        assert client.post(f"{base}/runs").headers["Admissible-Reason"] == "already_run"
+        reconfirmed = client.post(f"{base}/confirm", json=body)
+        assert reconfirmed.status_code == 200
+        new_text = reconfirmed.json()["candidate"]["text"]
+        assert client.post(f"{base}/restore", json={"text": new_text}).json()["restored_text"] == document
+
+
+def test_upload_roster_keeps_records_local_and_blocks_linkage_before_egress(monkeypatch: pytest.MonkeyPatch) -> None:
+    def rank_roster(text: str, roster: list[dict[str, str]]) -> SimpleNamespace:
+        assert "Mara Voss" not in text
+        assert roster[0]["profile"] == "private team detail"
+        return SimpleNamespace(ranked_ids=[roster[0]["id"]])
+
+    lab = SimpleNamespace(detect_clues=lambda _text: [], rank_roster=rank_roster)
+    monkeypatch.setattr("admissible.tiers._lab_module", lambda: lab)
+    with TestClient(app) as client:
+        document = "Mara Voss wrote a report about the delay last month."
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report", "allow_remote": True,
+        }).status_code == 200
+        response = client.put(f"{base}/roster", json={
+            "format": "csv", "text": "identity,profile\nMara Voss,private team detail",
+        })
+        assert response.json() == {"count": 1}
+        invalid = client.put(f"{base}/roster", json={
+            "format": "json", "text": '[{"identity":"private invalid profile","extra":42}]',
+        })
+        assert invalid.status_code == 422
+        assert "private invalid profile" not in invalid.text
+        run = client.post(f"{base}/runs")
+        assert "private team detail" not in run.text
+        assert "Mara Voss" not in run.text
+        events = parse_sse_payload(run.text)
+        assert events[-1]["phase"] == "run_blocked"
+        assert events[-1]["reason"] == "local_risk"
+        assert events[-1]["calls_used"] == 0
+        assert events[-1]["tiers"][2]["status"] == "pass"
+        assert events[-1]["tiers"][3]["subject_rank"] == 1
+        assert events[-1]["tiers"][4]["status"] == "skipped"
+
+
+def test_revised_session_can_remove_roster_and_rerun(monkeypatch: pytest.MonkeyPatch) -> None:
+    def rank_roster(_text: str, roster: list[dict[str, str]]) -> SimpleNamespace:
+        return SimpleNamespace(ranked_ids=[roster[0]["id"]])
+
+    monkeypatch.setattr("admissible.tiers._lab_module", lambda: SimpleNamespace(
+        detect_clues=lambda _text: [], rank_roster=rank_roster,
+    ))
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json={"text": "Mara Voss wrote a report about the delay."}).json()
+        base = f"/api/sessions/{created['session_id']}"
+        confirm = {"subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report"}
+        assert client.post(f"{base}/confirm", json=confirm).status_code == 200
+        assert client.put(f"{base}/roster", json={"format": "csv", "text": "identity\nMara Voss"}).status_code == 200
+        assert parse_sse_payload(client.post(f"{base}/runs").text)[-1]["reason"] == "local_risk"
+        assert client.post(f"{base}/confirm", json=confirm).status_code == 200
+        removed = client.delete(f"{base}/roster")
+        assert removed.status_code == 200
+        assert removed.json() == {"count": 0}
+        result = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        assert result["phase"] == "run_passed"
+        assert result["tiers"][3]["status"] == "skipped"
+
+
+def test_clue_adapter_grounds_offsets_and_holds_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clue = "first regional director"
+
+    def detect_clues(text: str) -> list[tuple[int, int, str, float]]:
+        start = text.index(clue)
+        return [(start, start + len(clue), "unique_role", 0.99)]
+
+    monkeypatch.setattr("admissible.tiers._lab_module", lambda: SimpleNamespace(detect_clues=detect_clues))
+    with TestClient(app) as client:
+        document = f"Mara Voss served as the {clue} before writing the report."
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report",
+        }).status_code == 200
+        run = client.post(f"{base}/runs")
+        events = parse_sse_payload(run.text)
+        assert events[-1]["phase"] == "run_blocked"
+        assert events[-1]["tiers"][2]["findings"] == 1
+        assert events[-1]["tiers"][2]["status"] == "hold"
+
+
+def test_requested_l4_missing_key_is_a_hold_not_a_local_clearance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(controller.attacker, "_client", None)
+    with TestClient(app) as client:
+        document = "Mara Voss wrote a report about the delay last month."
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"},
+            "task": "Summarize the report",
+            "allow_remote": True,
+        }).status_code == 200
+        events = parse_sse_payload(client.post(f"{base}/runs").text)
+        assert events[-1]["phase"] == "run_blocked"
+        assert events[-1]["reason"] == "attacker_unavailable"
+        assert events[-1]["calls_used"] == 0
+        assert events[-1]["tiers"][-1]["status"] == "unavailable"
+
+
+def test_remote_receives_only_sanitized_text_after_a_passing_local_roster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    phases = []
+
+    async def attack(envelope: SanitizedEnvelope) -> AttackResult:
+        phases.append(envelope.phase)
+        assert "Mara Voss" not in envelope.model_dump_json()
+        assert "private roster profile" not in envelope.model_dump_json()
+        return AttackResult(returned_model="gpt-5.6-sol", hypotheses=[], latency_ms=0)
+
+    names = ["Owen Reed", "Willa Reed", "Dina Park", "Leah Park", "Lara Ross", "Mara Voss"]
+    lab = SimpleNamespace(detect_clues=lambda _text: [], rank_roster=lambda _text, _roster: names)
+    monkeypatch.setattr("admissible.tiers._lab_module", lambda: lab)
+    monkeypatch.setattr(type(controller.attacker), "ready", property(lambda _self: True))
+    monkeypatch.setattr(controller.attacker, "attack", attack)
+    with TestClient(app) as client:
+        document = "Mara Voss wrote a report about the delay last month."
+        session_id = client.post("/api/sessions", json={"text": document}).json()["session_id"]
+        base = f"/api/sessions/{session_id}"
+        assert client.post(f"{base}/confirm", json={
+            "subject": {"canonical_identity": "Mara Voss"}, "task": "Summarize the report", "allow_remote": True,
+        }).status_code == 200
+        assert client.put(f"{base}/roster", json={
+            "format": "csv",
+            "text": "identity,profile\n" + "\n".join(f"{name},private roster profile" for name in names),
+        }).status_code == 200
+        terminal = parse_sse_payload(client.post(f"{base}/runs").text)[-1]
+        assert terminal["phase"] == "run_passed"
+        assert terminal["tiers"][-2]["subject_rank"] == 6
+        assert terminal["tiers"][-2]["status"] == "pass"
+        assert terminal["tiers"][-1]["status"] == "pass"
+        assert phases == ["discovery", "holdout"]
+
+
+def test_validation_error_never_echoes_input() -> None:
+    with TestClient(app) as client:
+        response = client.post("/api/sessions", json={"text": ["private patient note"]})
+    assert response.status_code == 422
+    assert response.json()["reason"] == "invalid_request"
+    assert "private patient note" not in response.text
 
 
 def test_contextual_employer_is_an_organization_surrogate_and_restores_exactly() -> None:

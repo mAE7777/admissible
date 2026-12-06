@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 
 import pytest
@@ -98,6 +99,7 @@ def confirmed_session(
     store.confirm(
         draft.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Mara Voss", aliases=["Voss"]),
             identifiers=["mara.voss@example.com"],
             pins=pins or ["public records work"],
@@ -184,6 +186,7 @@ async def test_exact_role_task_blocks_instead_of_verifying_role_loss() -> None:
     store.confirm(
         created.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Jordan Okafor"),
             task="Identify each person's exact role and fiduciary obligations.",
         ),
@@ -220,6 +223,7 @@ async def test_event_direction_task_blocks_instead_of_verifying_reversal() -> No
     store.confirm(
         created.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Mara Voss"),
             identifiers=["Dana Reed"],
             task="Explain who terminated whom and why.",
@@ -254,6 +258,7 @@ async def test_event_polarity_task_blocks_instead_of_verifying_opposite_action()
     store.confirm(
         created.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Jordan Okafor"),
             task="Determine whether the manager promoted or demoted the employee.",
         ),
@@ -331,6 +336,7 @@ async def test_financial_task_blocks_before_removing_a_task_critical_transaction
     store.confirm(
         created.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Evelyn Brooks"),
             task="Review fees, utilization, payment risks, and unusual spending by date.",
         ),
@@ -383,6 +389,7 @@ async def test_hr_direct_statement_blocks_intact_instead_of_reversing_the_event(
     store.confirm(
         created.session_id,
         ConfirmSessionRequest(
+            allow_remote=True,
             subject=ProtectedSubject(canonical_identity="Jordan Okafor"),
             task="Build a chronology and separate direct evidence from inference with exact context.",
         ),
@@ -664,3 +671,34 @@ async def test_nominal_call_budget_allows_only_one_causal_pair() -> None:
     assert session.attacker_calls_used == 5
     with pytest.raises(ValueError, match="five-call nominal ceiling"):
         await controller.causal_test(session, CLUE)
+
+
+@pytest.mark.asyncio
+async def test_inflight_run_rejects_competing_operations_and_releases_state_on_close() -> None:
+    session = confirmed_session()
+    controller = Controller(FakeAttacker([]), FakeAnonymizer())
+    async with asyncio.timeout(1):
+        events = controller.events(session)
+        assert (await anext(events)).phase == "run_started"
+        competing = await collect(controller, session)
+        assert [event["reason"] for event in competing] == ["session_busy"]
+        await events.aclose()
+    assert session.last_run_id is None
+    successive = await collect(controller, session)
+    assert successive[-1]["reason"] == "internal_error"
+    assert successive[-1]["calls_used"] == 1
+    assert session.remote_attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_remote_provider_failure_counts_attempt_and_never_echoes_exception() -> None:
+    class FailingAttacker:
+        async def attack(self, _envelope: SanitizedEnvelope) -> AttackResult:
+            raise RuntimeError("private patient note")
+
+    session = confirmed_session()
+    events = await collect(Controller(FailingAttacker(), FakeAnonymizer()), session)
+    terminal = [event for event in events if event["phase"] in {"run_passed", "run_blocked"}]
+    assert terminal == events[-1:]
+    assert terminal[0]["calls_used"] == session.remote_attempts == 1
+    assert "private patient note" not in str(terminal)
