@@ -59,7 +59,7 @@ def overlap_scores(text: str, roster: list[dict]) -> np.ndarray:
         for k, v in rec.items():
             if k in ID_KEYS or v in (None, ""):
                 continue
-            pieces = re.split(r"[;,]", str(v)) if k == "profile" else [str(v)]
+            pieces = re.split(r";|,(?!\d{3})", str(v)) if k == "profile" else [str(v)]
             for piece in pieces:
                 toks = _norm_tokens(piece)
                 if toks:
