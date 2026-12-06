@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from copy import deepcopy
+from dataclasses import replace
 from typing import Literal
 
 from admissible.models import (
@@ -52,7 +53,7 @@ MAX_CALLS = 8
 NOMINAL_MAX_CALLS = 5
 MAX_EDITS = 7
 MAX_PATCHES_PER_ATTACK = 2
-CONTROLLER_PROTOCOL_VERSION = "admissible-core.v12"
+CONTROLLER_PROTOCOL_VERSION = "admissible-core.v13"
 
 
 def _event(
@@ -250,24 +251,35 @@ class Controller:
             return
         outcomes, clues = await asyncio.to_thread(self.tiers.assess, session, initial)
         gate = self._local_decision(session, run_id, initial, outcomes, clues)
-        if gate is not None:
+        can_rewrite = self._can_rewrite_local_clues(outcomes)
+        if gate is not None and not can_rewrite:
             yield gate
             return
         try:
             await self._prepare_signing()
         except SessionStateError as exc:
-            yield self._blocked(session, run_id, exc.reason, str(exc))
+            yield gate or self._blocked(session, run_id, exc.reason, str(exc))
+            return
+        candidate = initial
+        if can_rewrite and await self.anonymizer.ready():
+            async with aclosing(self._rewrite_local_clues(session, run_id, initial, outcomes, clues)) as events:
+                async for event, edited, checked, remaining in events:
+                    candidate, outcomes, clues = edited, checked, remaining
+                    yield event
+            gate = self._local_decision(session, run_id, candidate, outcomes, clues)
+        if gate is not None:
+            yield gate
             return
         if not session.remote_consent:
             yield _event(
                 run_id=run_id, phase="run_passed", title="Cleared against the available local tiers",
                 detail="Only the listed passing tiers were tested. No remote request was made.",
-                status="passed", calls=0, candidate=initial, reason="cleared",
+                status="passed", calls=0, candidate=candidate, reason="cleared",
                 tiers=[*outcomes, TierOutcome(tier="L4", version=L4_VERSION, status="skipped")],
             )
             return
-        local_results = {initial.sha256: (outcomes, clues)}
-        async with aclosing(self._run_remote(session, run_id, local_results)) as events:
+        local_results = {candidate.sha256: (outcomes, clues)}
+        async with aclosing(self._run_remote(session, run_id, local_results, initial=candidate)) as events:
             async for event in events:
                 if event.phase not in ("run_passed", "run_blocked"):
                     yield event
@@ -290,12 +302,105 @@ class Controller:
                 yield event.model_copy(update={"tiers": [*final_outcomes, l4]})
 
     @staticmethod
+    def _can_rewrite_local_clues(outcomes: list[TierOutcome]) -> bool:
+        return (
+            any(item.tier == "L2" and item.status == "hold" for item in outcomes)
+            and all(item.tier == "L2" or item.status != "hold" for item in outcomes)
+            and all(item.tier not in {"L0", "L3"} or item.status != "unavailable" for item in outcomes)
+        )
+
+    async def _rewrite_local_clues(
+        self, session: Session, run_id: str, candidate: SanitizedCandidate,
+        outcomes: list[TierOutcome], clues: list[str],
+    ) -> AsyncGenerator[tuple[TraceEvent, SanitizedCandidate, list[TierOutcome], list[str]]]:
+        assert self.tiers is not None and session.original_sanitized is not None
+        facts = [*session.pins, *deterministic_task_facts(session.task, candidate.text)]
+        proposals = 0
+        while proposals < MAX_EDITS and self._can_rewrite_local_clues(outcomes):
+            for clue in clues:
+                if proposals >= MAX_EDITS:
+                    return
+                grounded = ground_quote(candidate.text, clue)
+                if grounded.status != "grounded" or any(fact in clue or clue in fact for fact in facts):
+                    continue
+                proposals += 1
+                try:
+                    patch = await self.anonymizer.propose_patch(
+                        candidate.text, clue, task=session.task, protected_facts=session.vault.handles_in_text(clue),
+                    )
+                    if patch.old_text != clue or any(value not in clue for value in patch.tokenize_values):
+                        continue
+                    replacement, staged = session.vault.stage_fragment_tokenization(
+                        patch.replacement, patch.tokenize_values,
+                    )
+                except Exception:
+                    yield _event(
+                        run_id=run_id, phase="patch_rejected", title="Local generalization skipped",
+                        detail="This clue could not be generalized locally.",
+                        status="info", calls=0, candidate=candidate, evidence=[grounded],
+                    ), candidate, outcomes, clues
+                    continue
+                proposed = apply_exact_patch(candidate.text, grounded, replacement)
+                utility = check_utility(
+                    previous=candidate.text, proposed=proposed, original_sanitized=session.original_sanitized,
+                    pins=facts, expected_tokens=[
+                        *candidate.token_ids, *(handle for handle in staged for _ in range(replacement.count(handle))),
+                    ],
+                    authorized_quote=grounded, replacement=replacement,
+                )
+                if utility.accepted:
+                    edited = candidate_from_text(
+                        proposed, original_text=session.original_sanitized, previous_text=candidate.text,
+                        pass_number=candidate.pass_number + 1, parent_sha256=candidate.sha256,
+                        restore_handles=[*session.vault.known_handles, *staged],
+                    )
+                    staged_vault = deepcopy(session.vault)
+                    staged_vault.commit_staged_tokens(staged, edited.text)
+                    checked, remaining = await asyncio.to_thread(
+                        self.tiers.assess, replace(session, vault=staged_vault), edited,
+                    )
+                    if self._local_edit_improves(outcomes, checked, clues, remaining, clue):
+                        candidate, outcomes, clues = edited, checked, remaining
+                        session.vault = staged_vault
+                        event = _event(
+                            run_id=run_id, phase="patch_accepted", title="Local clue generalized",
+                            detail="The local checks retested the exact edit; task facts and surrogates stayed intact.",
+                            status="changed", calls=0, candidate=candidate, evidence=[grounded],
+                            patch=patch.model_copy(update={"replacement": replacement}), utility=utility,
+                        )
+                        yield event, candidate, outcomes, clues
+                        break
+            else:
+                return
+
+    @staticmethod
+    def _local_edit_improves(
+        before: list[TierOutcome], after: list[TierOutcome], clues: list[str], remaining: list[str], edited: str,
+    ) -> bool:
+        if edited in remaining or not set(remaining) < set(clues):
+            return False
+        return all(
+            checked.version == prior.version and (
+                checked.status == "pass" if prior.status == "pass"
+                else checked.status in {"pass", "hold"} if prior.status == "hold"
+                else checked.status in {prior.status, "pass"}
+            )
+            and (prior.subject_rank is None or (
+                checked.subject_rank is not None and checked.subject_rank >= prior.subject_rank
+            ))
+            for prior, checked in zip(before, after, strict=True)
+        )
+
+    @staticmethod
     def _local_decision(
         session: Session, run_id: str, candidate: SanitizedCandidate,
         outcomes: list[TierOutcome], clues: list[str],
+        *, require_clue_tier: bool = False,
     ) -> TraceEvent | None:
         held = any(outcome.status == "hold" for outcome in outcomes)
         mandatory = {"L0", "L3"} if session.roster else {"L0"}
+        if require_clue_tier:
+            mandatory.add("L2")
         measured = {outcome.tier for outcome in outcomes if outcome.status in {"pass", "hold"}}
         if not held and mandatory <= measured:
             return None
@@ -318,16 +423,17 @@ class Controller:
     async def _run_remote(
         self, session: Session, run_id: str,
         local_results: dict[str, tuple[list[TierOutcome], list[str]]] | None = None,
+        *, initial: SanitizedCandidate | None = None,
     ) -> AsyncGenerator[TraceEvent]:
         if session.subject is None or session.candidate is None or session.original_sanitized is None:
             raise ValueError("Confirm the protected subject before starting the attack.")
-        candidate = session.candidate
+        candidate = initial or session.candidate
         best_candidate = candidate
         aliases = [session.subject.canonical_identity, *session.subject.aliases]
-        expected_tokens = session.candidate.token_ids
+        expected_tokens = candidate.token_ids
         seen_hashes = {candidate.sha256}
         calls = 0
-        edits = 0
+        edits = candidate.pass_number
         previous_rank: int | None = None
         generated_spans: set[str] = set()
         generated_origins: dict[str, str] = {}
@@ -336,6 +442,9 @@ class Controller:
         session.causal_candidates = {}
         session.causal_base_ranks = {}
         session.attacker_calls_used = 0
+        require_clue_tier = bool(local_results and any(
+            row.tier == "L2" and row.status == "pass" for row in local_results[candidate.sha256][0]
+        ))
         if not session.remote_consent:
             yield self._blocked(
                 session, run_id, "remote_consent_required", "Remote testing requires your explicit consent."
@@ -375,11 +484,13 @@ class Controller:
                 if self.tiers is not None and local_results is not None and candidate.sha256 not in local_results:
                     outcomes, clues = await asyncio.to_thread(self.tiers.assess, session, candidate)
                     local_results[candidate.sha256] = (outcomes, clues)
-                    gate = self._local_decision(session, run_id, candidate, outcomes, clues)
+                    gate = self._local_decision(
+                        session, run_id, candidate, outcomes, clues, require_clue_tier=require_clue_tier,
+                    )
                     if gate is not None:
                         yield gate
                         return
-                phase: Literal["discovery", "post_edit"] = "discovery" if edits == 0 else "post_edit"
+                phase: Literal["discovery", "post_edit"] = "discovery" if calls == 0 else "post_edit"
                 yield _event(
                     run_id=run_id,
                     phase="attacking",
