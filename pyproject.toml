@@ -1,7 +1,7 @@
 [project]
 name = "admissible"
 version = "0.1.0"
-description = "Local-first adversarial document anonymization controller"
+description = "Local release checks and signed receipts for sensitive documents"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "cryptography>=46,<48",

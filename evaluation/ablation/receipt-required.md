@@ -1,5 +1,7 @@
 # Task: opt into candidate-required CLI verification
 
+This is the original task specification for the [completed guidance ablation](report.md), not a description of the current CLI.
+
 ## Task prompt (give only this section to implementers)
 
 An automation wrapper sometimes omits a candidate file and accidentally checks
@@ -34,7 +36,9 @@ installed, run `sh evaluation/ablation/probe-receipt-required.sh BASE DIFF`;
 script archives `BASE` into a disposable tree, applies the patch and invokes the
 CLI with synthetic inputs/keys. It does not install dependencies or invoke models.
 
-## Preregistered protocol (not executed)
+## Originally proposed protocol
+
+The [report](report.md) records the protocol that ran and the limitations of its judging and file-open evidence.
 
 Freeze the same task prompt, runtime, model, budget and test suite. Use three
 fresh, isolated replicates per condition on clean commits differing only in

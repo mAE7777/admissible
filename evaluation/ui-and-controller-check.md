@@ -1,13 +1,10 @@
-# Cloak UI and controller acceptance
+# Historical UI and controller checks
 
-Date: 2026-07-17
+Date: 2026-07-17. The product was then called Cloak. The counts, UI labels, and warning below apply to that revision. See the [current browser verifier](playwright_ui_check.py) for the checks you can run against a current build.
 
 ## Summary
 
-The results below come from the repository test and evaluation runs. One automated
-four-viewport browser review did not finish, so its result is reported as incomplete rather
-than as a pass; the summary uses only the checks that actually ran and the separately executed
-repository suite.
+One automated four-viewport review did not finish. The results below count only the completed render checks and test runs.
 
 ## Acceptance evidence
 
@@ -32,7 +29,9 @@ repository suite.
 - Python environment audit: no known vulnerabilities; the editable local package is named as skipped.
 - Secret scan: the only flag was the mode-0600 `.env.local`, which Git confirms is untracked.
 
-## Render evidence
+## Screenshots in the repository
+
+These links show the recorded clearance and hold. The tracked screenshots can change when the verifier runs on a newer build.
 
 - [Scoped pass, desktop](screenshots/verdict-passed-desktop.png)
 - [Honest refusal, desktop](screenshots/verdict-refusal-desktop.png)

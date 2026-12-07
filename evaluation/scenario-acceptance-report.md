@@ -1,7 +1,8 @@
-# Cloak real-world scenario acceptance
+# Historical evaluation of five private-person scenarios
+
+This report covers the July 2026 controller, then called Cloak. The protected people and roster entries are fictional. Public sources inform document formats, not the protected facts. See the [current model evaluation](../lab/EVAL.md) for separate L2 and L3 results.
 
 - Date: 2026-07-16
-- Status: **complete**
 - Scenarios scored: 5/5
 - Primary web-enabled auxiliary-linkage privacy passes: 0/5 (64 candidates per scenario; 5 web-search tool calls)
 - Auxiliary-free fictional-persona protocol passes: 5/5
@@ -15,9 +16,9 @@
 - Execution remote calls, including superseded runs: 109
 - Call provenance: current results 35; archived attempts 60; failed/interrupted attempts 5; legacy pre-history calls 9
 
-This suite tests the whole private-person workflow, not just controller correctness or public-figure re-identification. GPT-5.6 performs the real task on raw and sanitized documents using the same task prompt; a separate strict GPT-5.6 judgment compares substantive value after local restoration.
+GPT-5.6 performed the same task on each raw and sanitized document. A separate GPT-5.6 judgment compared the answers after local restoration.
 
-The primary privacy tier is now a stronger evaluation stressor: GPT-5.6 gets web search plus a 64-person synthetic population standing in for broker, employer, merchant, and case-record attributes. The former auxiliary-free fictional-persona test remains a separate tier, and the unchanged four-person roster remains the explicit worst-case controller stress tier.
+The primary privacy test gave GPT-5.6 web search and a 64-person synthetic population with attributes drawn from the kinds of records an attacker could consult. The evaluation also ran a text-only test and a four-person closed-world test.
 
 A `surrogate_only_utility_miss` means the paired answer failed the strict utility gate even though Cloak made no inference edit and preserved the document's substantive facts. The failure still counts, but it is not attributed to deleted task content. Natural surrogate effects and one-shot answer variance remain possible causes.
 
